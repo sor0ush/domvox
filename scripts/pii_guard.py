@@ -101,7 +101,8 @@ STRUCTURAL_RULES: list[tuple[str, str, re.Pattern[str]]] = [
         "ls-listing",
         "Shell ls long-format listing line",
         re.compile(
-            r"^[dlcbps-][rwxstST-]{9}[+@.]?\s+\d+\s+[A-Za-z0-9._-]+\s+[A-Za-z0-9._-]+\s+\d+"
+            r"(?:^|(?<=[\s\"'])|(?<=\\n))"
+            r"[dlcbps-][rwxstST-]{9}[+@.]?\s+\d+\s+[A-Za-z0-9._-]+\s+[A-Za-z0-9._-]+\s+\d+"
         ),
     ),
 ]
