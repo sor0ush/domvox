@@ -19,7 +19,7 @@ from typing import Callable
 
 from packages.eval_pipeline.clients import REPO_ROOT
 from packages.eval_pipeline.html_parser import parse_html_segments
-from packages.eval_pipeline.teacher_agent import select_batch_segments
+from packages.eval_pipeline.teacher_agent import MAX_BATCH_SIZE, select_batch_segments
 
 _ORGS = (
     "Northstar",
@@ -113,6 +113,9 @@ def _pick_intro(rng: random.Random, topic: str, *, colon_prob: float = 0.35) -> 
                 f"The summary below captures {topic} as follows:",
                 f"For reference, the {topic} figure is given by:",
                 f"In this section, the {topic} expression is:",
+                f"The quarterly appendix records {topic} directly below:",
+                f"From the lab notebook, the governing {topic} relation reads:",
+                f"Auditors should verify {topic} using the baseline published here:",
             ]
         )
     return rng.choice(
@@ -121,6 +124,10 @@ def _pick_intro(rng: random.Random, topic: str, *, colon_prob: float = 0.35) -> 
             f"Operations reviewers requested a concise breakdown of {topic} before rollout.",
             f"The memo compares recent measurements for {topic} using synthetic reference data.",
             f"Read this section alongside the baseline assumptions noted earlier in the briefing.",
+            f"Stakeholders across finance and reliability reviewed {topic} during Monday's briefing.",
+            f"Independent lab analysts reproduced {topic} under controlled synthetic workloads.",
+            f"This runbook subsection documents {topic} so on-call responders share one reference.",
+            f"In the latest newsroom digest, reporters highlighted shifts in {topic} over the past cycle.",
         ]
     )
 
@@ -132,6 +139,10 @@ def _pick_outro(rng: random.Random, org: str) -> str:
             f"Teams can request updated exports via docs.{rng.choice(_DOMAINS)} after quarterly close.",
             f"Historical revisions are archived in the internal release ledger for comparison.",
             f"Threshold alerts trigger whenever metrics deviate by more than one standard band.",
+            f"Further methodology notes remain available on status.{rng.choice(_DOMAINS)} for internal audit.",
+            f"Re-running the automated verification job reproduces the exact {org} snapshot above.",
+            f"Analysts flagged outliers for follow-up prior to next month's capacity freeze.",
+            f"No live customer records were used; every entry is synthetic placeholder data.",
         ]
     )
 
@@ -292,6 +303,180 @@ _KATEX_EQUATIONS: tuple[tuple[str, str, str], ...] = (
         "<mrow><mi>E</mi><mo>[</mo><mi>X</mi><mo>]</mo><mo>=</mo><mi>E</mi><mo>[</mo><mi>E</mi><mo>[</mo><mi>X</mi><mo>|</mo><mi>Y</mi><mo>]</mo><mo>]</mo></mrow>",
         "E[X] = E[E[X|Y]]",
     ),
+    (
+        "temperature-scaled softmax",
+        "<mrow><msub><mi>p</mi><mi>i</mi></msub><mo>=</mo>"
+        "<mfrac><msup><mi>e</mi><mrow><msub><mi>z</mi><mi>i</mi></msub><mo>/</mo><mi>T</mi></mrow></msup>"
+        "<mrow><munderover><mo>&sum;</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>K</mi></munderover>"
+        "<msup><mi>e</mi><mrow><msub><mi>z</mi><mi>j</mi></msub><mo>/</mo><mi>T</mi></mrow></msup></mrow></mfrac></mrow>",
+        "p_i = exp(z_i/T) / sum_j exp(z_j/T)",
+    ),
+    (
+        "Adam first-moment update",
+        "<mrow><msub><mi>m</mi><mi>t</mi></msub><mo>=</mo><msub><mi>&beta;</mi><mn>1</mn></msub><msub><mi>m</mi><mrow><mi>t</mi><mo>-</mo><mn>1</mn></mrow></msub>"
+        "<mo>+</mo><mo>(</mo><mn>1</mn><mo>-</mo><msub><mi>&beta;</mi><mn>1</mn></msub><mo>)</mo><msub><mi>g</mi><mi>t</mi></msub></mrow>",
+        "m_t = beta_1 m_{t-1} + (1-beta_1) g_t",
+    ),
+    (
+        "Adam second-moment update",
+        "<mrow><msub><mi>v</mi><mi>t</mi></msub><mo>=</mo><msub><mi>&beta;</mi><mn>2</mn></msub><msub><mi>v</mi><mrow><mi>t</mi><mo>-</mo><mn>1</mn></mrow></msub>"
+        "<mo>+</mo><mo>(</mo><mn>1</mn><mo>-</mo><msub><mi>&beta;</mi><mn>2</mn></msub><mo>)</mo><msubsup><mi>g</mi><mi>t</mi><mn>2</mn></msubsup></mrow>",
+        "v_t = beta_2 v_{t-1} + (1-beta_2) g_t^2",
+    ),
+    (
+        "Huber loss quadratic branch",
+        "<mrow><msub><mi>L</mi><mi>&delta;</mi></msub><mo>(</mo><mi>e</mi><mo>)</mo><mo>=</mo>"
+        "<mfrac><mn>1</mn><mn>2</mn></mfrac><msup><mi>e</mi><mn>2</mn></msup></mrow>",
+        "L_delta(e) = 0.5 e^2",
+    ),
+    (
+        "Chebyshev inequality bound",
+        "<mrow><mi>P</mi><mo>(</mo><mo>|</mo><mi>X</mi><mo>-</mo><mi>&mu;</mi><mo>|</mo><mo>&ge;</mo><mi>k</mi><mi>&sigma;</mi><mo>)</mo>"
+        "<mo>&le;</mo><mfrac><mn>1</mn><msup><mi>k</mi><mn>2</mn></msup></mfrac></mrow>",
+        "P(|X-mu| >= k*sigma) <= 1/k^2",
+    ),
+    (
+        "Bayes odds update",
+        "<mrow><mfrac><mrow><mi>P</mi><mo>(</mo><mi>H</mi><mo>|</mo><mi>E</mi><mo>)</mo></mrow><mrow><mi>P</mi><mo>(</mo><mo>&not;</mo><mi>H</mi><mo>|</mo><mi>E</mi><mo>)</mo></mrow></mfrac>"
+        "<mo>=</mo><mfrac><mrow><mi>P</mi><mo>(</mo><mi>E</mi><mo>|</mo><mi>H</mi><mo>)</mo></mrow><mrow><mi>P</mi><mo>(</mo><mi>E</mi><mo>|</mo><mo>&not;</mo><mi>H</mi><mo>)</mo></mrow></mfrac>"
+        "<mo>&middot;</mo><mfrac><mrow><mi>P</mi><mo>(</mo><mi>H</mi><mo>)</mo></mrow><mrow><mi>P</mi><mo>(</mo><mo>&not;</mo><mi>H</mi><mo>)</mo></mrow></mfrac></mrow>",
+        "O(H|E) = LR * O(H)",
+    ),
+    (
+        "Stirling factorial approximation",
+        "<mrow><mi>n</mi><mo>!</mo><mo>&approx;</mo><msqrt><mrow><mn>2</mn><mi>&pi;</mi><mi>n</mi></mrow></msqrt>"
+        "<msup><mrow><mo>(</mo><mfrac><mi>n</mi><mi>e</mi></mfrac><mo>)</mo></mrow><mi>n</mi></msup></mrow>",
+        "n! ~ sqrt(2*pi*n) * (n/e)^n",
+    ),
+    (
+        "geometric mean",
+        "<mrow><mi>G</mi><mo>=</mo><msup><mrow><mo>(</mo><munderover><mo>&prod;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>x</mi><mi>i</mi></msub><mo>)</mo></mrow><mrow><mfrac><mn>1</mn><mi>n</mi></mfrac></mrow></msup></mrow>",
+        "G = (prod x_i)^(1/n)",
+    ),
+    (
+        "weighted arithmetic mean",
+        "<mrow><msub><mover><mi>x</mi><mo>&#xAF;</mo></mover><mi>w</mi></msub><mo>=</mo>"
+        "<mfrac><mrow><munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>w</mi><mi>i</mi></msub><msub><mi>x</mi><mi>i</mi></msub></mrow>"
+        "<mrow><munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>w</mi><mi>i</mi></msub></mrow></mfrac></mrow>",
+        "xbar_w = sum(w_i x_i) / sum(w_i)",
+    ),
+    (
+        "Cauchy-Schwarz inequality",
+        "<mrow><mo>|</mo><mi>u</mi><mo>&middot;</mo><mi>v</mi><msup><mo>|</mo><mn>2</mn></msup><mo>&le;</mo>"
+        "<mo>(</mo><mi>u</mi><mo>&middot;</mo><mi>u</mi><mo>)</mo><mo>(</mo><mi>v</mi><mo>&middot;</mo><mi>v</mi><mo>)</mo></mrow>",
+        "|u.v|^2 <= (u.u)(v.v)",
+    ),
+    (
+        "Euclidean dot product",
+        "<mrow><mi>u</mi><mo>&middot;</mo><mi>v</mi><mo>=</mo><munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>u</mi><mi>i</mi></msub><msub><mi>v</mi><mi>i</mi></msub></mrow>",
+        "u.v = sum u_i v_i",
+    ),
+    (
+        "Pearson correlation coefficient",
+        "<mrow><mi>r</mi><mo>=</mo><mfrac><mrow><mi>Cov</mi><mo>(</mo><mi>X</mi><mo>,</mo><mi>Y</mi><mo>)</mo></mrow>"
+        "<mrow><msub><mi>&sigma;</mi><mi>X</mi></msub><msub><mi>&sigma;</mi><mi>Y</mi></msub></mrow></mfrac></mrow>",
+        "r = Cov(X,Y)/(sigma_X * sigma_Y)",
+    ),
+    (
+        "Spearman rank correlation",
+        "<mrow><mi>&rho;</mi><mo>=</mo><mn>1</mn><mo>-</mo><mfrac><mrow><mn>6</mn><munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msubsup><mi>d</mi><mi>i</mi><mn>2</mn></msubsup></mrow>"
+        "<mrow><mi>n</mi><mo>(</mo><msup><mi>n</mi><mn>2</mn></msup><mo>-</mo><mn>1</mn><mo>)</mo></mrow></mfrac></mrow>",
+        "rho = 1 - 6*sum(d_i^2)/(n*(n^2-1))",
+    ),
+    (
+        "chi-squared goodness of fit",
+        "<mrow><msup><mi>&chi;</mi><mn>2</mn></msup><mo>=</mo><munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>k</mi></munderover>"
+        "<mfrac><msup><mrow><mo>(</mo><msub><mi>O</mi><mi>i</mi></msub><mo>-</mo><msub><mi>E</mi><mi>i</mi></msub><mo>)</mo></mrow><mn>2</mn></msup><msub><mi>E</mi><mi>i</mi></msub></mfrac></mrow>",
+        "chi^2 = sum (O_i - E_i)^2 / E_i",
+    ),
+    (
+        "logistic regression gradient",
+        "<mrow><mo>&nabla;</mo><mi>L</mi><mo>=</mo><mfrac><mn>1</mn><mi>n</mi></mfrac><munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover>"
+        "<mo>(</mo><msub><mi>p</mi><mi>i</mi></msub><mo>-</mo><msub><mi>y</mi><mi>i</mi></msub><mo>)</mo><msub><mi>x</mi><mi>i</mi></msub></mrow>",
+        "grad L = (1/n) sum (p_i - y_i) x_i",
+    ),
+    (
+        "L2 Euclidean vector norm",
+        "<mrow><msub><mrow><mo>&Vert;</mo><mi>x</mi><mo>&Vert;</mo></mrow><mn>2</mn></msub><mo>=</mo>"
+        "<msqrt><mrow><munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup></mrow></msqrt></mrow>",
+        "||x||_2 = sqrt(sum x_i^2)",
+    ),
+    (
+        "L1 Manhattan vector norm",
+        "<mrow><msub><mrow><mo>&Vert;</mo><mi>x</mi><mo>&Vert;</mo></mrow><mn>1</mn></msub><mo>=</mo>"
+        "<munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><mo>|</mo><msub><mi>x</mi><mi>i</mi></msub><mo>|</mo></mrow>",
+        "||x||_1 = sum |x_i|",
+    ),
+    (
+        "Mahalanobis distance",
+        "<mrow><msub><mi>D</mi><mi>M</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo>"
+        "<msqrt><mrow><msup><mrow><mo>(</mo><mi>x</mi><mo>-</mo><mi>&mu;</mi><mo>)</mo></mrow><mi>T</mi></msup>"
+        "<msup><mi>&Sigma;</mi><mrow><mo>-</mo><mn>1</mn></mrow></msup><mo>(</mo><mi>x</mi><mo>-</mo><mi>&mu;</mi><mo>)</mo></mrow></msqrt></mrow>",
+        "D_M(x) = sqrt((x-mu)^T Sigma^-1 (x-mu))",
+    ),
+    (
+        "Black-Scholes d1 parameter",
+        "<mrow><msub><mi>d</mi><mn>1</mn></msub><mo>=</mo>"
+        "<mfrac><mrow><mi>log</mi><mo>(</mo><mi>S</mi><mo>/</mo><mi>K</mi><mo>)</mo><mo>+</mo><mo>(</mo><mi>r</mi><mo>+</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><msup><mi>&sigma;</mi><mn>2</mn></msup><mo>)</mo><mi>T</mi></mrow>"
+        "<mrow><mi>&sigma;</mi><msqrt><mi>T</mi></msqrt></mrow></mfrac></mrow>",
+        "d_1 = (log(S/K) + (r + 0.5*sigma^2)*T)/(sigma*sqrt(T))",
+    ),
+    (
+        "Gordon dividend growth model",
+        "<mrow><msub><mi>P</mi><mn>0</mn></msub><mo>=</mo><mfrac><msub><mi>D</mi><mn>1</mn></msub><mrow><mi>r</mi><mo>-</mo><mi>g</mi></mrow></mfrac></mrow>",
+        "P_0 = D_1 / (r - g)",
+    ),
+    (
+        "compound annual growth rate",
+        "<mrow><mi>CAGR</mi><mo>=</mo><msup><mrow><mo>(</mo><mfrac><msub><mi>V</mi><mi>end</mi></msub><msub><mi>V</mi><mi>start</mi></msub></mfrac><mo>)</mo></mrow><mrow><mfrac><mn>1</mn><mi>n</mi></mfrac></mrow></msup><mo>-</mo><mn>1</mn></mrow>",
+        "CAGR = (V_end / V_start)^(1/n) - 1",
+    ),
+    (
+        "net present value",
+        "<mrow><mi>NPV</mi><mo>=</mo><munderover><mo>&sum;</mo><mrow><mi>t</mi><mo>=</mo><mn>0</mn></mrow><mi>T</mi></munderover>"
+        "<mfrac><msub><mi>C</mi><mi>t</mi></msub><msup><mrow><mo>(</mo><mn>1</mn><mo>+</mo><mi>r</mi><mo>)</mo></mrow><mi>t</mi></msup></mfrac></mrow>",
+        "NPV = sum_{t=0}^T C_t / (1+r)^t",
+    ),
+    (
+        "beta-binomial expected count",
+        "<mrow><mi>E</mi><mo>[</mo><mi>X</mi><mo>]</mo><mo>=</mo><mfrac><mrow><mi>n</mi><mi>&alpha;</mi></mrow><mrow><mi>&alpha;</mi><mo>+</mo><mi>&beta;</mi></mrow></mfrac></mrow>",
+        "E[X] = n*alpha / (alpha + beta)",
+    ),
+    (
+        "log-normal expected value",
+        "<mrow><mi>E</mi><mo>[</mo><mi>X</mi><mo>]</mo><mo>=</mo><msup><mi>e</mi><mrow><mi>&mu;</mi><mo>+</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><msup><mi>&sigma;</mi><mn>2</mn></msup></mrow></msup></mrow>",
+        "E[X] = exp(mu + 0.5*sigma^2)",
+    ),
+    (
+        "Arrhenius reaction rate",
+        "<mrow><mi>k</mi><mo>=</mo><mi>A</mi><msup><mi>e</mi><mrow><mo>-</mo><mfrac><msub><mi>E</mi><mi>a</mi></msub><mrow><mi>R</mi><mi>T</mi></mrow></mfrac></mrow></msup></mrow>",
+        "k = A * exp(-E_a / (R*T))",
+    ),
+    (
+        "Beer-Lambert absorbance law",
+        "<mrow><mi>A</mi><mo>=</mo><mi>&epsilon;</mi><mi>b</mi><mi>c</mi></mrow>",
+        "A = epsilon * b * c",
+    ),
+    (
+        "Nernst electrochemical potential",
+        "<mrow><mi>E</mi><mo>=</mo><msub><mi>E</mi><mn>0</mn></msub><mo>-</mo><mfrac><mrow><mi>R</mi><mi>T</mi></mrow><mrow><mi>n</mi><mi>F</mi></mrow></mfrac><mi>log</mi><mi>Q</mi></mrow>",
+        "E = E_0 - (R*T)/(n*F) * log(Q)",
+    ),
+    (
+        "Snell refraction law",
+        "<mrow><msub><mi>n</mi><mn>1</mn></msub><mi>sin</mi><msub><mi>&theta;</mi><mn>1</mn></msub><mo>=</mo><msub><mi>n</mi><mn>2</mn></msub><mi>sin</mi><msub><mi>&theta;</mi><mn>2</mn></msub></mrow>",
+        "n_1 sin(theta_1) = n_2 sin(theta_2)",
+    ),
+    (
+        "relativistic Lorentz factor",
+        "<mrow><mi>&gamma;</mi><mo>=</mo><mfrac><mn>1</mn><msqrt><mrow><mn>1</mn><mo>-</mo><mfrac><msup><mi>v</mi><mn>2</mn></msup><msup><mi>c</mi><mn>2</mn></msup></mfrac></mrow></msqrt></mfrac></mrow>",
+        "gamma = 1 / sqrt(1 - v^2/c^2)",
+    ),
+    (
+        "Planck photon energy",
+        "<mrow><mi>E</mi><mo>=</mo><mfrac><mrow><mi>h</mi><mi>c</mi></mrow><mi>&lambda;</mi></mfrac></mrow>",
+        "E = h*c / lambda",
+    ),
 )
 
 _MATHML_EQUATIONS: tuple[tuple[str, str], ...] = (
@@ -384,7 +569,234 @@ _MATHML_EQUATIONS: tuple[tuple[str, str], ...] = (
         "logistic log-odds",
         "<mrow><mi>log</mi><mfrac><mi>p</mi><mrow><mn>1</mn><mo>-</mo><mi>p</mi></mrow></mfrac><mo>=</mo><msub><mi>&beta;</mi><mn>0</mn></msub><mo>+</mo><msub><mi>&beta;</mi><mn>1</mn></msub><mi>x</mi></mrow>",
     ),
+    (
+        "thin lens focal length",
+        "<mrow><mfrac><mn>1</mn><mi>f</mi></mfrac><mo>=</mo><mfrac><mn>1</mn><msub><mi>d</mi><mi>o</mi></msub></mfrac><mo>+</mo><mfrac><mn>1</mn><msub><mi>d</mi><mi>i</mi></msub></mfrac></mrow>",
+    ),
+    (
+        "universal gravitational force",
+        "<mrow><mi>F</mi><mo>=</mo><mi>G</mi><mfrac><mrow><msub><mi>m</mi><mn>1</mn></msub><msub><mi>m</mi><mn>2</mn></msub></mrow><msup><mi>r</mi><mn>2</mn></msup></mfrac></mrow>",
+    ),
+    (
+        "centripetal acceleration",
+        "<mrow><msub><mi>a</mi><mi>c</mi></msub><mo>=</mo><mfrac><msup><mi>v</mi><mn>2</mn></msup><mi>r</mi></mfrac></mrow>",
+    ),
+    (
+        "Hooke's spring force law",
+        "<mrow><mi>F</mi><mo>=</mo><mo>-</mo><mi>k</mi><mi>x</mi></mrow>",
+    ),
+    (
+        "harmonic wave speed",
+        "<mrow><mi>v</mi><mo>=</mo><mi>f</mi><mi>&lambda;</mi></mrow>",
+    ),
+    (
+        "RC circuit time constant",
+        "<mrow><mi>&tau;</mi><mo>=</mo><mi>R</mi><mi>C</mi></mrow>",
+    ),
+    (
+        "electrical power dissipation",
+        "<mrow><mi>P</mi><mo>=</mo><msup><mi>I</mi><mn>2</mn></msup><mi>R</mi></mrow>",
+    ),
+    (
+        "Bernoulli fluid pressure sum",
+        "<mrow><mi>P</mi><mo>+</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>&rho;</mi><msup><mi>v</mi><mn>2</mn></msup><mo>+</mo><mi>&rho;</mi><mi>g</mi><mi>h</mi><mo>=</mo><mi>C</mi></mrow>",
+    ),
+    (
+        "ideal Carnot efficiency",
+        "<mrow><mi>&eta;</mi><mo>=</mo><mn>1</mn><mo>-</mo><mfrac><msub><mi>T</mi><mi>c</mi></msub><msub><mi>T</mi><mi>h</mi></msub></mfrac></mrow>",
+    ),
+    (
+        "exponential half-life decay",
+        "<mrow><mi>N</mi><mo>(</mo><mi>t</mi><mo>)</mo><mo>=</mo><msub><mi>N</mi><mn>0</mn></msub><msup><mrow><mo>(</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mo>)</mo></mrow><mrow><mi>t</mi><mo>/</mo><msub><mi>t</mi><mrow><mn>1</mn><mo>/</mo><mn>2</mn></mrow></msub></mrow></msup></mrow>",
+    ),
+    (
+        "solution pH definition",
+        "<mrow><mi>pH</mi><mo>=</mo><mo>-</mo><msub><mi>log</mi><mn>10</mn></msub><mo>[</mo><msup><mi>H</mi><mo>+</mo></msup><mo>]</mo></mrow>",
+    ),
+    (
+        "Henderson-Hasselbalch buffer equation",
+        "<mrow><mi>pH</mi><mo>=</mo><mi>p</mi><msub><mi>K</mi><mi>a</mi></msub><mo>+</mo><msub><mi>log</mi><mn>10</mn></msub><mfrac><mrow><mo>[</mo><msup><mi>A</mi><mo>-</mo></msup><mo>]</mo></mrow><mrow><mo>[</mo><mi>HA</mi><mo>]</mo></mrow></mfrac></mrow>",
+    ),
+    (
+        "Michaelis-Menten enzyme velocity",
+        "<mrow><mi>v</mi><mo>=</mo><mfrac><mrow><msub><mi>V</mi><mi>max</mi></msub><mo>[</mo><mi>S</mi><mo>]</mo></mrow><mrow><msub><mi>K</mi><mi>m</mi></msub><mo>+</mo><mo>[</mo><mi>S</mi><mo>]</mo></mrow></mfrac></mrow>",
+    ),
+    (
+        "logistic population growth rate",
+        "<mrow><mfrac><mrow><mi>d</mi><mi>P</mi></mrow><mrow><mi>d</mi><mi>t</mi></mrow></mfrac><mo>=</mo><mi>r</mi><mi>P</mi><mo>(</mo><mn>1</mn><mo>-</mo><mfrac><mi>P</mi><mi>K</mi></mfrac><mo>)</mo></mrow>",
+    ),
+    (
+        "Euler's complex exponential",
+        "<mrow><msup><mi>e</mi><mrow><mi>i</mi><mi>&theta;</mi></mrow></msup><mo>=</mo><mi>cos</mi><mi>&theta;</mi><mo>+</mo><mi>i</mi><mi>sin</mi><mi>&theta;</mi></mrow>",
+    ),
+    (
+        "law of cosines",
+        "<mrow><msup><mi>c</mi><mn>2</mn></msup><mo>=</mo><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup><mo>-</mo><mn>2</mn><mi>a</mi><mi>b</mi><mi>cos</mi><mi>&gamma;</mi></mrow>",
+    ),
+    (
+        "binomial coefficient",
+        "<mrow><mi>C</mi><mo>(</mo><mi>n</mi><mo>,</mo><mi>k</mi><mo>)</mo><mo>=</mo><mfrac><mrow><mi>n</mi><mo>!</mo></mrow><mrow><mi>k</mi><mo>!</mo><mo>(</mo><mi>n</mi><mo>-</mo><mi>k</mi><mo>)</mo><mo>!</mo></mrow></mfrac></mrow>",
+    ),
+    (
+        "arithmetic series sum",
+        "<mrow><msub><mi>S</mi><mi>n</mi></msub><mo>=</mo><mfrac><mi>n</mi><mn>2</mn></mfrac><mo>(</mo><msub><mi>a</mi><mn>1</mn></msub><mo>+</mo><msub><mi>a</mi><mi>n</mi></msub><mo>)</mo></mrow>",
+    ),
+    (
+        "three-dimensional Euclidean distance",
+        "<mrow><mi>d</mi><mo>=</mo><msqrt><mrow><msup><mrow><mo>(</mo><msub><mi>x</mi><mn>2</mn></msub><mo>-</mo><msub><mi>x</mi><mn>1</mn></msub><mo>)</mo></mrow><mn>2</mn></msup><mo>+</mo><msup><mrow><mo>(</mo><msub><mi>y</mi><mn>2</mn></msub><mo>-</mo><msub><mi>y</mi><mn>1</mn></msub><mo>)</mo></mrow><mn>2</mn></msup><mo>+</mo><msup><mrow><mo>(</mo><msub><mi>z</mi><mn>2</mn></msub><mo>-</mo><msub><mi>z</mi><mn>1</mn></msub><mo>)</mo></mrow><mn>2</mn></msup></mrow></msqrt></mrow>",
+    ),
+    (
+        "triangle area formula",
+        "<mrow><mi>A</mi><mo>=</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>b</mi><mi>h</mi></mrow>",
+    ),
+    (
+        "sphere volume formula",
+        "<mrow><mi>V</mi><mo>=</mo><mfrac><mn>4</mn><mn>3</mn></mfrac><mi>&pi;</mi><msup><mi>r</mi><mn>3</mn></msup></mrow>",
+    ),
+    (
+        "cylinder total surface area",
+        "<mrow><mi>A</mi><mo>=</mo><mn>2</mn><mi>&pi;</mi><mi>r</mi><mi>h</mi><mo>+</mo><mn>2</mn><mi>&pi;</mi><msup><mi>r</mi><mn>2</mn></msup></mrow>",
+    ),
+    (
+        "level annuity payment",
+        "<mrow><mi>PMT</mi><mo>=</mo><mfrac><mrow><mi>P</mi><mi>r</mi></mrow><mrow><mn>1</mn><mo>-</mo><msup><mrow><mo>(</mo><mn>1</mn><mo>+</mo><mi>r</mi><mo>)</mo></mrow><mrow><mo>-</mo><mi>n</mi></mrow></msup></mrow></mfrac></mrow>",
+    ),
+    (
+        "Doppler observed frequency",
+        "<mrow><msub><mi>f</mi><mi>o</mi></msub><mo>=</mo><msub><mi>f</mi><mi>s</mi></msub><mfrac><mrow><mi>v</mi><mo>+</mo><msub><mi>v</mi><mi>o</mi></msub></mrow><mrow><mi>v</mi><mo>-</mo><msub><mi>v</mi><mi>s</mi></msub></mrow></mfrac></mrow>",
+    ),
+    (
+        "mutual information",
+        "<mrow><mi>I</mi><mo>(</mo><mi>X</mi><mo>;</mo><mi>Y</mi><mo>)</mo><mo>=</mo><mi>H</mi><mo>(</mo><mi>X</mi><mo>)</mo><mo>-</mo><mi>H</mi><mo>(</mo><mi>X</mi><mo>|</mo><mi>Y</mi><mo>)</mo></mrow>",
+    ),
+    (
+        "F-beta classification score",
+        "<mrow><msub><mi>F</mi><mi>&beta;</mi></msub><mo>=</mo><mo>(</mo><mn>1</mn><mo>+</mo><msup><mi>&beta;</mi><mn>2</mn></msup><mo>)</mo><mfrac><mrow><mi>P</mi><mi>R</mi></mrow><mrow><msup><mi>&beta;</mi><mn>2</mn></msup><mi>P</mi><mo>+</mo><mi>R</mi></mrow></mfrac></mrow>",
+    ),
+    (
+        "classification specificity",
+        "<mrow><mi>Specificity</mi><mo>=</mo><mfrac><mi>TN</mi><mrow><mi>TN</mi><mo>+</mo><mi>FP</mi></mrow></mfrac></mrow>",
+    ),
+    (
+        "balanced accuracy",
+        "<mrow><mi>BA</mi><mo>=</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mo>(</mo><mfrac><mi>TP</mi><mrow><mi>TP</mi><mo>+</mo><mi>FN</mi></mrow></mfrac><mo>+</mo><mfrac><mi>TN</mi><mrow><mi>TN</mi><mo>+</mo><mi>FP</mi></mrow></mfrac><mo>)</mo></mrow>",
+    ),
+    (
+        "Dice similarity coefficient",
+        "<mrow><mi>DSC</mi><mo>=</mo><mfrac><mrow><mn>2</mn><mi>TP</mi></mrow><mrow><mn>2</mn><mi>TP</mi><mo>+</mo><mi>FP</mi><mo>+</mo><mi>FN</mi></mrow></mfrac></mrow>",
+    ),
 )
+
+
+def _gen_parametric_katex(rng: random.Random) -> tuple[str, str, str]:
+    """Generate a parameterized equation tuple (label, mathml_inner, plain_fallback)."""
+    pattern = rng.choice(("weighted_linear", "power_law", "damped_exp", "definite_sum", "ratio_eff", "affine"))
+    if pattern == "weighted_linear":
+        var_y = rng.choice(("y", "z", "s"))
+        a = round(rng.uniform(0.5, 9.5), 1)
+        b = round(rng.uniform(0.2, 6.8), 1)
+        c = round(rng.uniform(1.0, 15.0), 1)
+        return (
+            "weighted linear forecast",
+            f"<mrow><mi>{var_y}</mi><mo>=</mo><mn>{a}</mn><msub><mi>x</mi><mn>1</mn></msub>"
+            f"<mo>+</mo><mn>{b}</mn><msub><mi>x</mi><mn>2</mn></msub><mo>-</mo><mn>{c}</mn></mrow>",
+            f"{var_y} = {a}*x_1 + {b}*x_2 - {c}",
+        )
+    if pattern == "power_law":
+        coeff = rng.randint(2, 12)
+        exp_n = rng.choice((2, 3, 4))
+        denom = rng.randint(2, 9)
+        return (
+            "power-law scaling relation",
+            f"<mrow><mi>T</mi><mo>(</mo><mi>n</mi><mo>)</mo><mo>=</mo>"
+            f"<mfrac><mrow><mn>{coeff}</mn><msup><mi>n</mi><mn>{exp_n}</mn></msup></mrow><mn>{denom}</mn></mfrac></mrow>",
+            f"T(n) = {coeff}*n^{exp_n}/{denom}",
+        )
+    if pattern == "damped_exp":
+        amp = rng.randint(10, 95)
+        rate = round(rng.uniform(0.05, 0.85), 2)
+        return (
+            "damped exponential decay",
+            f"<mrow><mi>y</mi><mo>(</mo><mi>t</mi><mo>)</mo><mo>=</mo><mn>{amp}</mn>"
+            f"<msup><mi>e</mi><mrow><mo>-</mo><mn>{rate}</mn><mi>t</mi></mrow></msup></mrow>",
+            f"y(t) = {amp}*exp(-{rate}*t)",
+        )
+    if pattern == "definite_sum":
+        lo = rng.choice((0, 1, 2))
+        hi = rng.choice((5, 8, 10, 12, 20))
+        coeff = rng.randint(2, 7)
+        return (
+            "finite weighted sum",
+            f"<mrow><mi>S</mi><mo>=</mo><munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>{lo}</mn></mrow>"
+            f"<mn>{hi}</mn></munderover><mn>{coeff}</mn><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup></mrow>",
+            f"S = sum_{{i={lo}}}^{{{hi}}} {coeff}*x_i^2",
+        )
+    if pattern == "ratio_eff":
+        k_num = rng.randint(1, 5)
+        offset = rng.randint(2, 15)
+        return (
+            "rational throughput efficiency",
+            f"<mrow><mi>E</mi><mo>(</mo><mi>u</mi><mo>)</mo><mo>=</mo>"
+            f"<mfrac><mrow><mn>{k_num}</mn><mi>u</mi></mrow><mrow><mi>u</mi><mo>+</mo><mn>{offset}</mn></mrow></mfrac></mrow>",
+            f"E(u) = {k_num}*u / (u + {offset})",
+        )
+    slope = round(rng.uniform(0.4, 4.9), 2)
+    bias = round(rng.uniform(1.5, 24.5), 1)
+    return (
+        "calibrated affine transform",
+        f"<mrow><mover><mi>y</mi><mo>^</mo></mover><mo>=</mo><mn>{slope}</mn><mi>x</mi><mo>+</mo><mn>{bias}</mn></mrow>",
+        f"yhat = {slope}*x + {bias}",
+    )
+
+
+def _gen_parametric_mathml(rng: random.Random) -> tuple[str, str]:
+    """Generate a parameterized native MathML tuple (label, mathml_inner)."""
+    pattern = rng.choice(("weighted_linear", "power_law", "damped_exp", "definite_sum", "ratio_eff", "quadratic"))
+    if pattern == "weighted_linear":
+        w1 = round(rng.uniform(0.3, 5.5), 2)
+        w2 = round(rng.uniform(0.4, 4.2), 2)
+        return (
+            "blended cost index",
+            f"<mrow><mi>C</mi><mo>=</mo><mn>{w1}</mn><mi>a</mi><mo>+</mo><mn>{w2}</mn><mi>b</mi></mrow>",
+        )
+    if pattern == "power_law":
+        base_c = rng.randint(3, 18)
+        exp_k = rng.choice((2, 3))
+        return (
+            "scaled energy demand",
+            f"<mrow><mi>P</mi><mo>=</mo><mn>{base_c}</mn><msup><mi>r</mi><mn>{exp_k}</mn></msup></mrow>",
+        )
+    if pattern == "damped_exp":
+        init_v = rng.randint(50, 250)
+        tau = rng.randint(4, 30)
+        return (
+            "exponential cooling curve",
+            f"<mrow><mi>T</mi><mo>(</mo><mi>t</mi><mo>)</mo><mo>=</mo><mn>{init_v}</mn>"
+            f"<msup><mi>e</mi><mrow><mo>-</mo><mi>t</mi><mo>/</mo><mn>{tau}</mn></mrow></msup></mrow>",
+        )
+    if pattern == "definite_sum":
+        lo = rng.choice((1, 2))
+        hi = rng.choice((6, 10, 15, 24))
+        return (
+            "indexed cumulative total",
+            f"<mrow><mi>Q</mi><mo>=</mo><munderover><mo>&sum;</mo><mrow><mi>k</mi><mo>=</mo><mn>{lo}</mn></mrow>"
+            f"<mn>{hi}</mn></munderover><mfrac><msub><mi>a</mi><mi>k</mi></msub><mi>k</mi></mfrac></mrow>",
+        )
+    if pattern == "ratio_eff":
+        alpha = rng.randint(2, 9)
+        beta = rng.randint(3, 14)
+        return (
+            "normalized response gain",
+            f"<mrow><mi>G</mi><mo>=</mo><mfrac><mn>{alpha}</mn><mrow><mn>{beta}</mn><mo>+</mo><msqrt><mi>n</mi></msqrt></mrow></mfrac></mrow>",
+        )
+    a = rng.randint(2, 6)
+    b = rng.randint(1, 9)
+    c = rng.randint(2, 12)
+    return (
+        "quadratic cost curve",
+        f"<mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mn>{a}</mn><msup><mi>x</mi><mn>2</mn></msup>"
+        f"<mo>-</mo><mn>{b}</mn><mi>x</mi><mo>+</mo><mn>{c}</mn></mrow>",
+    )
 
 
 def _gen_saas_pricing(rng: random.Random, idx: int) -> str:
@@ -776,7 +1188,10 @@ def _gen_multi_table_dashboard(rng: random.Random, idx: int) -> str:
 
 def _gen_katex_doc(rng: random.Random, idx: int) -> str:
     org = rng.choice(_ORGS)
-    eq1, eq2 = rng.sample(_KATEX_EQUATIONS, 2)
+    eq1 = _gen_parametric_katex(rng) if rng.random() < 0.5 else rng.choice(_KATEX_EQUATIONS)
+    eq2 = _gen_parametric_katex(rng) if rng.random() < 0.5 else rng.choice(_KATEX_EQUATIONS)
+    if eq2[0] == eq1[0]:
+        eq2 = rng.choice([e for e in _KATEX_EQUATIONS if e[0] != eq1[0]])
     body = (
         f"    <h1>{org} Technical Note: {eq1[0].title()} &amp; {eq2[0].title()}</h1>\n"
         f"    <p>{_pick_intro(rng, eq1[0], colon_prob=0.55)}</p>\n"
@@ -790,7 +1205,10 @@ def _gen_katex_doc(rng: random.Random, idx: int) -> str:
 
 def _gen_mathml_doc(rng: random.Random, idx: int) -> str:
     org = rng.choice(_ORGS)
-    eq1, eq2 = rng.sample(_MATHML_EQUATIONS, 2)
+    eq1 = _gen_parametric_mathml(rng) if rng.random() < 0.5 else rng.choice(_MATHML_EQUATIONS)
+    eq2 = _gen_parametric_mathml(rng) if rng.random() < 0.5 else rng.choice(_MATHML_EQUATIONS)
+    if eq2[0] == eq1[0]:
+        eq2 = rng.choice([e for e in _MATHML_EQUATIONS if e[0] != eq1[0]])
     body = (
         f"    <h1>{org} Reference Formulas: {eq1[0].title()} &amp; {eq2[0].title()}</h1>\n"
         f"    <p>{_pick_intro(rng, eq1[0], colon_prob=0.55)}</p>\n"
@@ -807,10 +1225,14 @@ def _gen_mixed_article(rng: random.Random, idx: int) -> str:
     cur_code, cur_sym, _ = rng.choice(_CURRENCIES)
     use_katex = rng.random() < 0.5
     if use_katex:
-        eq_label, eq_inner, eq_fb = rng.choice(_KATEX_EQUATIONS)
+        eq_label, eq_inner, eq_fb = (
+            _gen_parametric_katex(rng) if rng.random() < 0.5 else rng.choice(_KATEX_EQUATIONS)
+        )
         eq_html = _katex_block(eq_inner, eq_fb)
     else:
-        eq_label, eq_inner = rng.choice(_MATHML_EQUATIONS)
+        eq_label, eq_inner = (
+            _gen_parametric_mathml(rng) if rng.random() < 0.5 else rng.choice(_MATHML_EQUATIONS)
+        )
         eq_html = _mathml_block(eq_inner)
     body = (
         f"    <h1>{org} Capacity Modeling Brief</h1>\n"
@@ -849,9 +1271,13 @@ _FAMILIES: tuple[tuple[str, int, Callable[[random.Random, int], str]], ...] = (
 )
 
 
-def _interleaved_plan() -> list[tuple[str, int, Callable[[random.Random, int], str]]]:
+def _interleaved_plan(
+    scale: int = 1,
+) -> list[tuple[str, int, Callable[[random.Random, int], str]]]:
     """Round-robin across families so sliced batch selection stays balanced."""
-    remaining = [[name, count, fn, 1] for name, count, fn in _FAMILIES]
+    if scale < 1:
+        raise ValueError(f"scale must be >= 1 (got {scale}).")
+    remaining = [[name, count * scale, fn, 1] for name, count, fn in _FAMILIES]
     plan: list[tuple[str, int, Callable[[random.Random, int], str]]] = []
     while any(item[1] > 0 for item in remaining):
         for item in remaining:
@@ -866,19 +1292,28 @@ def generate_corpus(
     output_dir: Path,
     *,
     seed: int = 42,
+    scale: int = 1,
+    prefix: str = "gen",
     run_pii_guard: bool = True,
 ) -> dict[str, object]:
-    """Generate all 305 synthetic standalone HTML docs and validate safety/parsing."""
+    """Generate synthetic standalone HTML docs (310 * scale) and validate safety/parsing."""
+    if scale < 1:
+        raise ValueError(f"scale must be >= 1 (got {scale}).")
+    clean_prefix = prefix.strip()
+    if not clean_prefix:
+        raise ValueError("prefix must be non-empty.")
+
     rng = random.Random(seed)
     output_dir.mkdir(parents=True, exist_ok=True)
     for stale in output_dir.glob("*.html"):
         stale.unlink()
 
-    plan = _interleaved_plan()
+    plan = _interleaved_plan(scale=scale)
     family_counts: Counter[str] = Counter()
     table_count = 0
     math_count = 0
     written_files: list[Path] = []
+    default_naming = scale == 1 and clean_prefix == "gen"
 
     for seq, (family, fam_idx, fn) in enumerate(plan, start=1):
         content = fn(rng, fam_idx)
@@ -886,7 +1321,12 @@ def generate_corpus(
             raise RuntimeError(f"Generated doc {family}#{fam_idx} contains forbidden <script> tag.")
         if _EXTERNAL_URL_RE.search(content):
             raise RuntimeError(f"Generated doc {family}#{fam_idx} contains external asset URL.")
-        path = output_dir / f"gen_{seq:03d}_{family}_{fam_idx:02d}.html"
+        filename = (
+            f"gen_{seq:03d}_{family}_{fam_idx:02d}.html"
+            if default_naming
+            else f"{clean_prefix}_{seq:04d}_{family}_{fam_idx:03d}.html"
+        )
+        path = output_dir / filename
         path.write_text(content, encoding="utf-8")
         segs = parse_html_segments(content, path.stem)
         n_tbl = sum(1 for s in segs if s.kind == "table")
@@ -918,15 +1358,23 @@ def generate_corpus(
             raise RuntimeError(f"Generated corpus failed PII guard:\n{res.stderr.strip()}")
 
     selectable_500 = select_batch_segments(output_dir, max_samples=500)
-    mode_counts = Counter(f"{s.kind}_{s.reading_mode}" for s in selectable_500)
+    mode_counts_500 = Counter(f"{s.kind}_{s.reading_mode}" for s in selectable_500)
+    selectable_total = select_batch_segments(
+        output_dir, max_samples=min(MAX_BATCH_SIZE, 650 * scale)
+    )
+    mode_counts_total = Counter(f"{s.kind}_{s.reading_mode}" for s in selectable_total)
     return {
         "output_dir": str(output_dir),
         "seed": seed,
+        "scale": scale,
+        "prefix": clean_prefix,
         "doc_count": len(written_files),
         "table_count": table_count,
         "math_count": math_count,
         "selectable_500_count": len(selectable_500),
-        "selectable_500_modes": dict(sorted(mode_counts.items())),
+        "selectable_500_modes": dict(sorted(mode_counts_500.items())),
+        "selectable_total_count": len(selectable_total),
+        "selectable_total_modes": dict(sorted(mode_counts_total.items())),
         "families": dict(sorted(family_counts.items())),
     }
 
@@ -935,10 +1383,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate synthetic HTML corpus for domvox T-15.")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "corpus" / "generated", help="Output directory.")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic PRNG seed (default 42).")
+    parser.add_argument("--scale", type=int, default=1, help="Family count multiplier (default 1 -> 310 docs).")
+    parser.add_argument("--prefix", type=str, default="gen", help="Filename prefix (default 'gen').")
     parser.add_argument("--skip-pii-guard", action="store_true", help="Skip batch PII guard scan.")
     args = parser.parse_args(argv)
 
-    summary = generate_corpus(args.out, seed=args.seed, run_pii_guard=not args.skip_pii_guard)
+    summary = generate_corpus(
+        args.out,
+        seed=args.seed,
+        scale=args.scale,
+        prefix=args.prefix,
+        run_pii_guard=not args.skip_pii_guard,
+    )
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0
 

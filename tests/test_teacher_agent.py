@@ -285,3 +285,115 @@ def test_batch_workers_and_smoke_default_output_path(tmp_path: Path, monkeypatch
     )
     assert sentinel.read_text(encoding="utf-8") == "SENTINEL\n"
     assert (artifacts_dir / "smoke_traces.jsonl").is_file()
+
+
+def test_multiteacher_assignment_think_truncation_and_resume(tmp_path: Path) -> None:
+    from packages.eval_pipeline.teacher_agent import (
+        assign_teachers_to_segments,
+        parse_teacher_models_arg,
+    )
+
+    assert parse_teacher_models_arg(None) is None
+    assert parse_teacher_models_arg(" , ") is None
+    assert parse_teacher_models_arg("m1, m2, m1") == ["m1", "m2"]
+
+    with pytest.raises(ValueError, match="unclosed <think>"):
+        _clean_llm_output(
+            "<think>still thinking forever",
+            model="fake/model",
+            finish_reason="length",
+            has_reasoning=True,
+        )
+    with pytest.raises(ValueError, match="finish_reason=length"):
+        _clean_llm_output("", model="fake/model", finish_reason="length", has_reasoning=True)
+    assert (
+        _clean_llm_output("twenty\u2011nine dollars and fifty\u202fthousand")
+        == "twenty-nine dollars and fifty thousand"
+    )
+
+    segments = select_batch_segments(SAMPLES_DIR, max_samples=48)
+    models = ["org/model-a", "org/model-b", "org/model-c"]
+    strat = assign_teachers_to_segments(segments, models, assignment="stratified")
+    assert len(strat) == len(segments)
+    for bucket in (("table", "detailed"), ("table", "summary"), ("math", "detailed")):
+        counts = {m: 0 for m in models}
+        for seg, m in strat:
+            if (seg.kind, seg.reading_mode) == bucket:
+                counts[m] += 1
+        assert max(counts.values()) - min(counts.values()) <= 1
+
+    overlap = assign_teachers_to_segments(segments[:2], models[:2], assignment="all")
+    assert len(overlap) == 4
+    assert {m for _, m in overlap} == set(models[:2])
+
+    tracking_uri = f"sqlite:///{(tmp_path / 'mlruns_mt.db').as_posix()}"
+    strat_out = tmp_path / "artifacts" / "strat.jsonl"
+    fake_strat = _FakeOpenAIClient([_clean_saas_spoken()] * 12)
+    t_strat, e_strat = run_batch_generation(
+        max_samples=4,
+        samples_dir=SAMPLES_DIR,
+        output_path=strat_out,
+        teacher_models=["org/model-a", "org/model-b"],
+        assignment="stratified",
+        tracking_uri=tracking_uri,
+        experiment_name="test-mt-strat",
+        client_override=(fake_strat, "org/model-a"),
+        provider_base_url_override="https://api.example-provider.com/v1",
+    )
+    assert e_strat == []
+    assert len(t_strat) == 4
+    assert {t.lineage.model_artifact_id for t in t_strat} == {
+        "teacher:org/model-a",
+        "teacher:org/model-b",
+    }
+
+    calls_before = len(fake_strat.completions.calls)
+    t_strat_resume, _ = run_batch_generation(
+        max_samples=4,
+        resume=True,
+        samples_dir=SAMPLES_DIR,
+        output_path=strat_out,
+        teacher_models=["org/model-a", "org/model-b"],
+        assignment="stratified",
+        tracking_uri=tracking_uri,
+        experiment_name="test-mt-strat",
+        client_override=(fake_strat, "org/model-a"),
+        provider_base_url_override="https://api.example-provider.com/v1",
+    )
+    assert len(t_strat_resume) == 4
+    assert len(fake_strat.completions.calls) == calls_before
+
+    # Overlap ("all") mode deduplicates per (segment, model_artifact_id).
+    all_out = tmp_path / "artifacts" / "all.jsonl"
+    fake_all = _FakeOpenAIClient([_clean_saas_spoken()] * 12)
+    t_all, e_all = run_batch_generation(
+        max_samples=2,
+        samples_dir=SAMPLES_DIR,
+        output_path=all_out,
+        teacher_models=["org/model-a", "org/model-b"],
+        assignment="all",
+        tracking_uri=tracking_uri,
+        experiment_name="test-mt-all",
+        client_override=(fake_all, "org/model-a"),
+        provider_base_url_override="https://api.example-provider.com/v1",
+    )
+    assert e_all == []
+    assert len(t_all) == 4
+    assert sum(1 for t in t_all if t.lineage.model_artifact_id == "teacher:org/model-a") == 2
+    assert sum(1 for t in t_all if t.lineage.model_artifact_id == "teacher:org/model-b") == 2
+
+    calls_all_before = len(fake_all.completions.calls)
+    t_all_resume, _ = run_batch_generation(
+        max_samples=2,
+        resume=True,
+        samples_dir=SAMPLES_DIR,
+        output_path=all_out,
+        teacher_models=["org/model-a", "org/model-b"],
+        assignment="all",
+        tracking_uri=tracking_uri,
+        experiment_name="test-mt-all",
+        client_override=(fake_all, "org/model-a"),
+        provider_base_url_override="https://api.example-provider.com/v1",
+    )
+    assert len(t_all_resume) == 4
+    assert len(fake_all.completions.calls) == calls_all_before

@@ -17,12 +17,15 @@ node_modules/
 apps/workbench/dist/
 
 # Local MLflow & generated artifacts
+mlruns/
 mlruns.db
 mlruns.db-journal
 mlartifacts/
 artifacts/audio/
 artifacts/*.jsonl
+artifacts/dataset_export/
 corpus/generated/
+corpus/generated_*/
 *.onnx
 *.wav
 

@@ -400,6 +400,43 @@ def test_clients_credential_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
         get_hub_api()
 
 
+def test_clients_multiteacher_and_cross_family_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    from packages.eval_pipeline.clients import get_teacher_models
+
+    monkeypatch.setenv("HF_HUB_TOKEN", "hub_tok_iso")
+    monkeypatch.setenv("TEACHER_API_KEY", "teacher_tok_iso")
+    monkeypatch.setenv("TEACHER_BASE_URL", "https://teacher.example.com/v1")
+    monkeypatch.setenv("TEACHER_MODEL", "Qwen/Qwen4-35B-A3B")
+    monkeypatch.setenv("JUDGE_MODEL", "openai:/deepseek-ai/DeepSeek-V4.1-Flash")
+    monkeypatch.delenv("TEACHER_MODELS", raising=False)
+
+    # Fallback to [TEACHER_MODEL] when TEACHER_MODELS is unset.
+    assert get_teacher_models() == ["Qwen/Qwen4-35B-A3B"]
+
+    # Model override on get_teacher_client().
+    _, override_model = get_teacher_client(model="google/gemma-4-31B-it")
+    assert override_model == "google/gemma-4-31B-it"
+
+    # Parsing and deduplication of TEACHER_MODELS.
+    monkeypatch.setenv(
+        "TEACHER_MODELS",
+        "Qwen/Qwen4-35B-A3B, google/gemma-4-31B-it , Qwen/Qwen4-35B-A3B, openai/gpt-oss-120b, ",
+    )
+    assert get_teacher_models() == [
+        "Qwen/Qwen4-35B-A3B",
+        "google/gemma-4-31B-it",
+        "openai/gpt-oss-120b",
+    ]
+
+    # Cross-family guard blocks same family as JUDGE_MODEL.
+    with pytest.raises(RuntimeError, match="Cross-family isolation violation"):
+        get_teacher_client(model="deepseek-ai/DeepSeek-V4-Pro")
+
+    monkeypatch.setenv("TEACHER_MODELS", "google/gemma-4-31B-it,deepseek-ai/DeepSeek-V4-Pro")
+    with pytest.raises(RuntimeError, match="Cross-family isolation violation"):
+        get_teacher_models()
+
+
 def test_configure_safe_mlflow_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LOGNAME", raising=False)
     monkeypatch.delenv("MLFLOW_DISABLE_AGENT_HINT", raising=False)

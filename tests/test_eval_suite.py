@@ -237,3 +237,50 @@ def test_score_traces_with_judge_chunked_and_resumable(tmp_path: Path) -> None:
     )
     assert s2["judged_this_run"] == 0
     assert len(calls) == first_call_count
+    assert "teacher:demo" in s2["by_teacher"]
+    assert s2["by_teacher"]["teacher:demo"]["judged"] == s2["total_traces"]
+    assert s2["by_teacher"]["teacher:demo"]["judge_rejected"] == 1
+
+
+def test_score_traces_by_teacher_breakdown(tmp_path: Path) -> None:
+    from packages.eval_pipeline.eval_suite import score_traces_with_judge
+
+    src_path, _ = _write_synthetic_traces_and_labels(tmp_path)
+    mt_path = tmp_path / "mt_traces.jsonl"
+    raw_lines = [line for line in src_path.read_text(encoding="utf-8").splitlines() if line.strip()][:4]
+    updated_lines: list[str] = []
+    for idx, line in enumerate(raw_lines):
+        row = json.loads(line)
+        row["lineage"]["model_artifact_id"] = "teacher:alpha" if idx < 2 else "teacher:beta"
+        updated_lines.append(json.dumps(row))
+    mt_path.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+
+    @scorer(name="spoken_clarity")
+    def mock_teacher_judge(inputs: dict, outputs: str) -> Feedback:
+        item_id = str(inputs["item_id"])
+        return Feedback(
+            name="spoken_clarity",
+            value="no" if item_id.endswith("003") else "yes",
+            rationale="mock verdict",
+        )
+
+    out_path = tmp_path / "artifacts" / "mt_judged.jsonl"
+    tracking_uri = f"sqlite:///{(tmp_path / 'mlruns_mt_judge.db').as_posix()}"
+    summary = score_traces_with_judge(
+        input_paths=[mt_path],
+        output_path=out_path,
+        chunk_size=4,
+        max_workers=1,
+        resume=False,
+        only_det_passing=False,
+        tracking_uri=tracking_uri,
+        experiment_name="test-score-by-teacher",
+        scorer_override=mock_teacher_judge,
+        judge_model_override="openai:/mock-judge",
+    )
+    assert set(summary["by_teacher"].keys()) == {"teacher:alpha", "teacher:beta"}
+    assert summary["by_teacher"]["teacher:alpha"]["total"] == 2
+    assert summary["by_teacher"]["teacher:alpha"]["judge_rejected"] == 0
+    assert summary["by_teacher"]["teacher:beta"]["total"] == 2
+    assert summary["by_teacher"]["teacher:beta"]["judge_rejected"] == 1
+    assert summary["by_teacher"]["teacher:beta"]["judge_pass_rate"] == 0.0

@@ -38,3 +38,27 @@ def test_corpus_generator_deterministic_diverse_and_pii_safe(tmp_path: Path) -> 
 
     selected = select_batch_segments(out1, max_samples=500)
     assert len(selected) == 500
+
+
+def test_corpus_generator_scale_prefix_and_expanded_math_pools(tmp_path: Path) -> None:
+    from packages.eval_pipeline.corpus_generator import _KATEX_EQUATIONS, _MATHML_EQUATIONS
+
+    assert len(_KATEX_EQUATIONS) >= 45
+    assert len(_MATHML_EQUATIONS) >= 45
+
+    out_scaled = tmp_path / "scaled"
+    summary = generate_corpus(
+        out_scaled,
+        scale=2,
+        prefix="gen2",
+        seed=2026,
+        run_pii_guard=False,
+    )
+    assert summary["doc_count"] == 620
+    assert summary["scale"] == 2
+    assert summary["prefix"] == "gen2"
+    assert summary["selectable_total_count"] >= 1000
+    files = sorted(out_scaled.glob("*.html"))
+    assert len(files) == 620
+    assert all(p.name.startswith("gen2_") for p in files)
+    assert not any(p.name.startswith("gen_") for p in files)

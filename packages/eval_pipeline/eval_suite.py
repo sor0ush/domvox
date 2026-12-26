@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import tempfile
+import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -673,7 +674,7 @@ def score_traces_with_judge(
     if scorer_override is None:
         load_project_env()
     configure_mlflow(tracking_uri=tracking_uri, experiment_name=experiment_name)
-    os.environ["MLFLOW_GENAI_EVAL_MAX_WORKERS"] = str(max(1, min(4, max_workers)))
+    os.environ["MLFLOW_GENAI_EVAL_MAX_WORKERS"] = str(max(1, min(8, max_workers)))
 
     rubric = list(guidelines) if guidelines is not None else list(SPOKEN_CLARITY_GUIDELINES)
     if scorer_override is not None:
@@ -770,11 +771,33 @@ def score_traces_with_judge(
             }
             for item in batch_items
         ]
-        eval_result = mlflow.genai.evaluate(
-            data=eval_data,
-            scorers=[judge_scorer],
-        )
-        outcomes = _extract_eval_outcomes(eval_result, batch_items, SPOKEN_CLARITY_SCORER_NAME)
+        backoff_delays = (10.0, 20.0)
+        outcomes: dict[str, dict[str, Any]] | None = None
+        last_exc: Exception | None = None
+        max_attempts = 3 if scorer_override is None else 1
+        for attempt in range(max_attempts):
+            try:
+                eval_result = mlflow.genai.evaluate(
+                    data=eval_data,
+                    scorers=[judge_scorer],
+                )
+                outcomes = _extract_eval_outcomes(
+                    eval_result, batch_items, SPOKEN_CLARITY_SCORER_NAME
+                )
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt + 1 < max_attempts:
+                    delay = backoff_delays[min(attempt, len(backoff_delays) - 1)]
+                    print(
+                        f"[judge retry {attempt + 1}/{max_attempts - 1}] chunk starting at {start} "
+                        f"failed ({exc}); sleeping {delay:.0f}s",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    time.sleep(delay)
+        if outcomes is None:
+            raise last_exc if last_exc is not None else RuntimeError("Judge chunk failed.")
 
         chunk_pass = 0
         for idx in batch_indices:
@@ -815,6 +838,16 @@ def score_traces_with_judge(
     by_kind_mode: dict[str, dict[str, int]] = defaultdict(
         lambda: {"total": 0, "det_passed": 0, "judged": 0, "both_passed": 0, "judge_rejected": 0}
     )
+    by_teacher: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {
+            "total": 0,
+            "det_passed": 0,
+            "judged": 0,
+            "both_passed": 0,
+            "judge_rejected": 0,
+            "judge_pass_rate": 0.0,
+        }
+    )
     det_passed = 0
     judged_count = 0
     both_passed = 0
@@ -824,23 +857,33 @@ def score_traces_with_judge(
 
     for trace in all_traces:
         bucket = by_kind_mode[f"{trace.segment.kind}_{trace.reading_mode}"]
+        t_bucket = by_teacher[trace.lineage.model_artifact_id]
         bucket["total"] += 1
+        t_bucket["total"] += 1
         d_ok = bool(trace.deterministic_checks and trace.deterministic_checks.all_passed)
         if d_ok:
             det_passed += 1
             bucket["det_passed"] += 1
+            t_bucket["det_passed"] += 1
         if trace.judge_review is not None:
             judged_count += 1
             bucket["judged"] += 1
+            t_bucket["judged"] += 1
             total_in_tok += trace.judge_review.judge_input_tokens or 0
             total_out_tok += trace.judge_review.judge_output_tokens or 0
             if trace.judge_review.passed:
                 if d_ok:
                     both_passed += 1
                     bucket["both_passed"] += 1
+                    t_bucket["both_passed"] += 1
             else:
                 judge_rejected += 1
                 bucket["judge_rejected"] += 1
+                t_bucket["judge_rejected"] += 1
+
+    for t_bucket in by_teacher.values():
+        j = t_bucket["judged"]
+        t_bucket["judge_pass_rate"] = round(t_bucket["both_passed"] / j, 4) if j else 0.0
 
     return {
         "output_path": str(output_path),
@@ -854,6 +897,7 @@ def score_traces_with_judge(
         "total_judge_input_tokens": total_in_tok,
         "total_judge_output_tokens": total_out_tok,
         "by_kind_mode": dict(sorted(by_kind_mode.items())),
+        "by_teacher": dict(sorted(by_teacher.items())),
     }
 
 

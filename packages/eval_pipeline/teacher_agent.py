@@ -33,6 +33,7 @@ from packages.eval_pipeline.clients import (
     get_judge_model,
     get_teacher_base_url,
     get_teacher_client,
+    get_teacher_models,
     load_project_env,
 )
 from packages.eval_pipeline.html_parser import (
@@ -56,9 +57,11 @@ from packages.eval_pipeline.verifiers import (
 PROMPT_NAME = "table-to-speech"
 PROMPT_ALIAS = "production"  # MLflow 3.19 reserves alias names like "v1".
 MAX_SMOKE_BATCH = 5
-MAX_BATCH_SIZE = 650
+MAX_BATCH_SIZE = 3000
 LARGE_TABLE_ROW_THRESHOLD = 15
 DEFAULT_TEACHER_MAX_TOKENS = 4096
+_AUTOLOG_LOCK = threading.Lock()
+_AUTOLOG_ENABLED = False
 
 TABLE_TO_SPEECH_TEMPLATE = """You are a clear, natural voice narrator converting a structured HTML section (table, formula, code, or list) inside a longer article into fluent spoken prose for a hands-free listener with no screen.
 
@@ -127,19 +130,118 @@ def ensure_table_to_speech_prompt() -> PromptVersion:
 
 
 def enable_openai_autolog() -> None:
-    """Enable MLflow 3 OpenAI autologging for Teacher LLM calls."""
-    mlflow.openai.autolog(silent=True)
+    """Enable MLflow 3 OpenAI autologging once in a thread-safe manner."""
+    global _AUTOLOG_ENABLED
+    if _AUTOLOG_ENABLED:
+        return
+    with _AUTOLOG_LOCK:
+        if _AUTOLOG_ENABLED:
+            return
+        mlflow.openai.autolog(silent=True)
+        _AUTOLOG_ENABLED = True
 
 
-def _clean_llm_output(text: str | None) -> str:
+def _clean_llm_output(
+    text: str | None,
+    *,
+    model: str | None = None,
+    finish_reason: str | None = None,
+    has_reasoning: bool = False,
+) -> str:
+    ctx_parts: list[str] = []
+    if model:
+        ctx_parts.append(f"model={model}")
+    if finish_reason:
+        ctx_parts.append(f"finish_reason={finish_reason}")
+    if has_reasoning:
+        ctx_parts.append("has_reasoning=True")
+    ctx_suffix = f" ({', '.join(ctx_parts)})" if ctx_parts else ""
+
     if not text:
-        raise ValueError("Teacher model returned empty message content.")
+        raise ValueError(f"Teacher model returned empty message content{ctx_suffix}.")
     cleaned = _THINK_BLOCK_RE.sub("", text).strip()
+    if "<think>" in cleaned.lower():
+        raise ValueError(f"Teacher model truncated inside unclosed <think> block{ctx_suffix}.")
     if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {'"', "'"}:
         cleaned = cleaned[1:-1].strip()
+    cleaned = (
+        cleaned.replace("\u2011", "-")
+        .replace("\u00a0", " ")
+        .replace("\u202f", " ")
+        .replace("\u2009", " ")
+        .strip()
+    )
     if not cleaned:
-        raise ValueError("Teacher model returned empty content after stripping reasoning tags.")
+        raise ValueError(
+            f"Teacher model returned empty content after stripping reasoning tags{ctx_suffix}."
+        )
     return cleaned
+
+
+def parse_teacher_models_arg(raw: str | None) -> list[str] | None:
+    """Parse a comma-separated --teacher-models CLI string into deduplicated IDs."""
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    models: list[str] = []
+    seen: set[str] = set()
+    for part in stripped.split(","):
+        name = part.strip()
+        if name and name not in seen:
+            seen.add(name)
+            models.append(name)
+    return models or None
+
+
+def assign_teachers_to_segments(
+    segments: list[SegmentBlock],
+    teacher_models: list[str],
+    *,
+    assignment: str = "stratified",
+) -> list[tuple[SegmentBlock, str]]:
+    """Assign teacher models to segments using 'stratified' round-robin or 'all' overlap."""
+    if not teacher_models:
+        raise ValueError("teacher_models must contain at least one model ID.")
+    if assignment not in {"stratified", "all"}:
+        raise ValueError(f"Unsupported assignment mode: {assignment!r} (expected 'stratified' or 'all').")
+    if assignment == "all":
+        return [(seg, model) for model in teacher_models for seg in segments]
+
+    bucket_counters: dict[tuple[str, str], int] = {}
+    tasks: list[tuple[SegmentBlock, str]] = []
+    for seg in segments:
+        bucket = (seg.kind, seg.reading_mode)
+        pos = bucket_counters.get(bucket, 0)
+        tasks.append((seg, teacher_models[pos % len(teacher_models)]))
+        bucket_counters[bucket] = pos + 1
+    return tasks
+
+
+def _summarize_by_teacher(traces: Iterable[AgentTrace]) -> dict[str, dict[str, Any]]:
+    stats: dict[str, dict[str, Any]] = {}
+    for trace in traces:
+        key = trace.lineage.model_artifact_id
+        entry = stats.setdefault(
+            key,
+            {
+                "trace_count": 0,
+                "passed_count": 0,
+                "pass_rate": 0.0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+            },
+        )
+        entry["trace_count"] += 1
+        if trace.deterministic_checks and trace.deterministic_checks.all_passed:
+            entry["passed_count"] += 1
+        entry["input_tokens"] += trace.input_tokens or 0
+        entry["output_tokens"] += trace.output_tokens or 0
+    for entry in stats.values():
+        cnt = entry["trace_count"]
+        entry["pass_rate"] = round(entry["passed_count"] / cnt, 4) if cnt else 0.0
+    return dict(sorted(stats.items()))
 
 
 def _extract_usage(response: Any) -> tuple[int, int]:
@@ -203,9 +305,22 @@ def draft_spoken_prose(
         messages=[{"role": "user", "content": rendered}],
         max_tokens=max_tokens,
     )
-    raw_content = response.choices[0].message.content
+    choice = response.choices[0]
+    raw_content = choice.message.content
+    finish_reason = getattr(choice, "finish_reason", None)
+    has_reasoning = bool(getattr(choice.message, "reasoning_content", None))
     in_tok, out_tok = _extract_usage(response)
-    return _clean_llm_output(raw_content), prompt.uri, in_tok, out_tok
+    return (
+        _clean_llm_output(
+            raw_content,
+            model=model,
+            finish_reason=finish_reason,
+            has_reasoning=has_reasoning,
+        ),
+        prompt.uri,
+        in_tok,
+        out_tok,
+    )
 
 
 @mlflow.trace(name="verify_spoken_prose", span_type="EVALUATOR")
@@ -256,9 +371,21 @@ def self_repair_spoken_prose(
         messages=[{"role": "user", "content": repair_prompt}],
         max_tokens=max_tokens,
     )
-    raw_content = response.choices[0].message.content
+    choice = response.choices[0]
+    raw_content = choice.message.content
+    finish_reason = getattr(choice, "finish_reason", None)
+    has_reasoning = bool(getattr(choice.message, "reasoning_content", None))
     in_tok, out_tok = _extract_usage(response)
-    return _clean_llm_output(raw_content), in_tok, out_tok
+    return (
+        _clean_llm_output(
+            raw_content,
+            model=model,
+            finish_reason=finish_reason,
+            has_reasoning=has_reasoning,
+        ),
+        in_tok,
+        out_tok,
+    )
 
 
 def run_teacher_agent(
@@ -267,6 +394,7 @@ def run_teacher_agent(
     prompt_uri: str | None = None,
     corpus_version: str | None = None,
     max_tokens: int = DEFAULT_TEACHER_MAX_TOKENS,
+    teacher_model: str | None = None,
     client_override: tuple[Any, str] | None = None,
     provider_base_url_override: str | None = None,
 ) -> AgentTrace:
@@ -276,7 +404,10 @@ def run_teacher_agent(
         provider_base_url = provider_base_url_override
     else:
         enable_openai_autolog()
-        client, model = get_teacher_client()
+        if teacher_model is None:
+            client, model = get_teacher_client()
+        else:
+            client, model = get_teacher_client(model=teacher_model)
         provider_base_url = get_teacher_base_url()
 
     resolved_corpus_version = corpus_version or get_corpus_version()
@@ -342,6 +473,7 @@ def run_teacher_agent(
                 "segment_id": segment.segment_id,
                 "block_kind": segment.kind,
                 "reading_mode": segment.reading_mode,
+                "teacher_model": model,
                 "repaired": str(repaired).lower(),
             },
         )
@@ -598,6 +730,8 @@ def run_batch_generation(
     tracking_uri: str | None = None,
     experiment_name: str = DEFAULT_EXPERIMENT_NAME,
     max_tokens: int = DEFAULT_TEACHER_MAX_TOKENS,
+    teacher_models: list[str] | None = None,
+    assignment: str = "stratified",
     client_override: tuple[Any, str] | None = None,
     provider_base_url_override: str | None = None,
 ) -> tuple[list[AgentTrace], list[dict[str, str]]]:
@@ -607,9 +741,22 @@ def run_batch_generation(
             f"Budget guard: batch max_samples must be 1..{MAX_BATCH_SIZE} (got {max_samples})."
         )
 
-    resolved_workers = max(1, min(4, workers))
+    resolved_workers = max(1, min(8, workers))
     if client_override is None:
         load_project_env()
+        active_models = list(teacher_models) if teacher_models else get_teacher_models()
+        enable_openai_autolog()
+        shared_client: Any = None
+        for model_id in active_models:
+            validated_client, _ = get_teacher_client(model=model_id)
+            if shared_client is None:
+                shared_client = validated_client
+        shared_base_url: str | None = get_teacher_base_url()
+    else:
+        shared_client = client_override[0]
+        active_models = list(teacher_models) if teacher_models else [client_override[1]]
+        shared_base_url = provider_base_url_override
+
     configure_mlflow(tracking_uri=tracking_uri, experiment_name=experiment_name)
     prompt_version = ensure_table_to_speech_prompt()
 
@@ -621,39 +768,60 @@ def run_batch_generation(
         max_samples=max_samples,
         include_both_table_modes=include_both_table_modes,
     )
+    tasks = assign_teachers_to_segments(segments, active_models, assignment=assignment)
     corpus_version = get_corpus_version()
 
     traces: list[AgentTrace] = _load_existing_traces(resolved_output) if resume else []
-    completed_keys = {
-        (t.segment.doc_id, t.segment.segment_id, t.reading_mode, t.lineage.prompt_uri)
-        for t in traces
-    }
+    if assignment == "all":
+        completed_keys: set[tuple[str, ...]] = {
+            (
+                t.segment.doc_id,
+                t.segment.segment_id,
+                t.reading_mode,
+                t.lineage.prompt_uri,
+                t.lineage.model_artifact_id,
+            )
+            for t in traces
+        }
+    else:
+        completed_keys = {
+            (t.segment.doc_id, t.segment.segment_id, t.reading_mode, t.lineage.prompt_uri)
+            for t in traces
+        }
     errors: list[dict[str, str]] = []
-    total = len(segments)
+    total = len(tasks)
     resolved_ckpt = (
         checkpoint_every
         if checkpoint_every is not None and checkpoint_every >= 1
         else (1 if total <= 10 else 10)
     )
 
-    pending: list[tuple[int, SegmentBlock, tuple[str, str, str, str]]] = []
-    for idx, segment in enumerate(segments, start=1):
-        key = (segment.doc_id, segment.segment_id, segment.reading_mode, prompt_version.uri)
+    pending: list[tuple[int, SegmentBlock, str, tuple[str, ...]]] = []
+    for idx, (segment, assigned_model) in enumerate(tasks, start=1):
+        artifact_id = f"teacher:{assigned_model}"
+        key: tuple[str, ...] = (
+            (segment.doc_id, segment.segment_id, segment.reading_mode, prompt_version.uri, artifact_id)
+            if assignment == "all"
+            else (segment.doc_id, segment.segment_id, segment.reading_mode, prompt_version.uri)
+        )
         if key in completed_keys:
             print(
-                f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} SKIP (cached)",
+                f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} "
+                f"model={assigned_model} SKIP (cached)",
                 file=sys.stderr,
                 flush=True,
             )
             continue
-        pending.append((idx, segment, key))
+        pending.append((idx, segment, assigned_model, key))
 
     lock = threading.Lock()
     new_count = 0
     last_saved_count = 0
     backoff_delays = (2.0, 5.0)
 
-    def _process_one(idx: int, segment: SegmentBlock, key: tuple[str, str, str, str]) -> None:
+    def _process_one(
+        idx: int, segment: SegmentBlock, assigned_model: str, key: tuple[str, ...]
+    ) -> None:
         nonlocal new_count, last_saved_count
         last_exc: Exception | None = None
         trace: AgentTrace | None = None
@@ -664,8 +832,8 @@ def run_batch_generation(
                     prompt_uri=prompt_version.uri,
                     corpus_version=corpus_version,
                     max_tokens=max_tokens,
-                    client_override=client_override,
-                    provider_base_url_override=provider_base_url_override,
+                    client_override=(shared_client, assigned_model),
+                    provider_base_url_override=shared_base_url,
                 )
                 break
             except Exception as exc:
@@ -681,11 +849,13 @@ def run_batch_generation(
                         "doc_id": segment.doc_id,
                         "segment_id": segment.segment_id,
                         "reading_mode": segment.reading_mode,
+                        "teacher_model": assigned_model,
                         "error": err_msg,
                     }
                 )
                 print(
-                    f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} ERROR: {err_msg}",
+                    f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} "
+                    f"model={assigned_model} ERROR: {err_msg}",
                     file=sys.stderr,
                     flush=True,
                 )
@@ -706,7 +876,7 @@ def run_batch_generation(
             latency_s = (trace.latency_ms or 0.0) / 1000.0
             print(
                 f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} "
-                f"pass={all_passed} ({np_score}/{hyg_score}/{lb_score}) "
+                f"model={assigned_model} pass={all_passed} ({np_score}/{hyg_score}/{lb_score}) "
                 f"{latency_s:.1f}s {trace.input_tokens or 0}/{trace.output_tokens or 0} tok",
                 file=sys.stderr,
                 flush=True,
@@ -714,11 +884,14 @@ def run_batch_generation(
 
     try:
         if resolved_workers == 1 or len(pending) <= 1:
-            for idx, segment, key in pending:
-                _process_one(idx, segment, key)
+            for idx, segment, assigned_model, key in pending:
+                _process_one(idx, segment, assigned_model, key)
         else:
             with concurrent.futures.ThreadPoolExecutor(max_workers=resolved_workers) as pool:
-                futures = [pool.submit(_process_one, idx, segment, key) for idx, segment, key in pending]
+                futures = [
+                    pool.submit(_process_one, idx, segment, assigned_model, key)
+                    for idx, segment, assigned_model, key in pending
+                ]
                 for future in concurrent.futures.as_completed(futures):
                     future.result()
     finally:
@@ -739,14 +912,22 @@ def run_smoke_test(
     output_path: Path | None = None,
     tracking_uri: str | None = None,
     experiment_name: str = DEFAULT_EXPERIMENT_NAME,
+    teacher_models: list[str] | None = None,
+    max_tokens: int = DEFAULT_TEACHER_MAX_TOKENS,
 ) -> tuple[list[AgentTrace], JudgeReview | None]:
-    """Run the budget-capped Teacher Agent smoke test plus 1-item Judge smoke test."""
+    """Run the budget-capped Teacher Agent smoke test plus optional Judge smoke test."""
     if max_samples < 1 or max_samples > MAX_SMOKE_BATCH:
         raise ValueError(
             f"Budget guard: smoke test max_samples must be 1..{MAX_SMOKE_BATCH} (got {max_samples})."
         )
 
     load_project_env()
+    if teacher_models is not None:
+        if not teacher_models:
+            raise ValueError("teacher_models must contain at least one model ID.")
+        for model_id in teacher_models:
+            get_teacher_client(model=model_id)
+
     configure_mlflow(tracking_uri=tracking_uri, experiment_name=experiment_name)
     prompt_version = ensure_table_to_speech_prompt()
 
@@ -757,18 +938,49 @@ def run_smoke_test(
     corpus_version = get_corpus_version()
 
     traces: list[AgentTrace] = []
-    for segment in segments:
-        trace = run_teacher_agent(
-            segment,
-            prompt_uri=prompt_version.uri,
-            corpus_version=corpus_version,
-        )
-        traces.append(trace)
-
     judge_review: JudgeReview | None = None
-    if run_judge_on_first and traces:
-        judge_review = run_judge_smoke_test(traces[0])
-        traces[0] = traces[0].model_copy(update={"judge_review": judge_review})
+
+    if teacher_models is None:
+        for segment in segments:
+            trace = run_teacher_agent(
+                segment,
+                prompt_uri=prompt_version.uri,
+                corpus_version=corpus_version,
+                max_tokens=max_tokens,
+            )
+            traces.append(trace)
+        if run_judge_on_first and traces:
+            judge_review = run_judge_smoke_test(traces[0])
+            traces[0] = traces[0].model_copy(update={"judge_review": judge_review})
+    else:
+        for model_id in teacher_models:
+            first_idx: int | None = None
+            for segment in segments:
+                trace = run_teacher_agent(
+                    segment,
+                    prompt_uri=prompt_version.uri,
+                    corpus_version=corpus_version,
+                    max_tokens=max_tokens,
+                    teacher_model=model_id,
+                )
+                if first_idx is None:
+                    first_idx = len(traces)
+                traces.append(trace)
+                checks = trace.deterministic_checks
+                all_passed = checks.all_passed if checks else False
+                latency_s = (trace.latency_ms or 0.0) / 1000.0
+                print(
+                    f"[smoke {model_id}] {segment.doc_id} {segment.kind} {segment.reading_mode} "
+                    f"pass={all_passed} {latency_s:.1f}s "
+                    f"{trace.input_tokens or 0}/{trace.output_tokens or 0} tok",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            if run_judge_on_first and first_idx is not None:
+                jr = run_judge_smoke_test(traces[first_idx])
+                traces[first_idx] = traces[first_idx].model_copy(update={"judge_review": jr})
+                if judge_review is None:
+                    judge_review = jr
 
     save_agent_traces_jsonl(traces, resolved_output)
     return traces, judge_review
@@ -782,12 +994,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-samples", type=int, default=None, help="Sample cap (default 3 for --smoke, 48 for --batch).")
     parser.add_argument("--samples-dir", type=Path, default=None, help="Directory of standalone HTML samples.")
     parser.add_argument("--output", type=Path, default=None, help="Output JSONL path.")
-    parser.add_argument("--workers", type=int, default=1, help="Concurrent Teacher workers for --batch (1..4).")
+    parser.add_argument("--workers", type=int, default=1, help="Concurrent Teacher workers for --batch (1..8).")
     parser.add_argument("--checkpoint-every", type=int, default=None, help="Save JSONL every N completed traces.")
+    parser.add_argument("--teacher-models", type=str, default=None, help="Comma-separated Teacher model IDs (optional).")
+    parser.add_argument(
+        "--assignment",
+        choices=("stratified", "all"),
+        default="stratified",
+        help="How to assign --teacher-models across segments ('stratified' or 'all').",
+    )
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=DEFAULT_TEACHER_MAX_TOKENS,
+        help=f"Max completion tokens per Teacher call (default {DEFAULT_TEACHER_MAX_TOKENS}).",
+    )
     parser.add_argument("--skip-judge", action="store_true", help="Skip the 1-item Judge smoke test.")
     parser.add_argument("--resume", action="store_true", help="Resume --batch from existing output JSONL.")
     parser.add_argument("--primary-only", action="store_true", help="Generate primary mode only per table/math block.")
     args = parser.parse_args(argv)
+
+    parsed_models = parse_teacher_models_arg(args.teacher_models)
 
     if args.batch:
         resolved_max = args.max_samples if args.max_samples is not None else 48
@@ -799,6 +1026,9 @@ def main(argv: list[str] | None = None) -> int:
             output_path=args.output,
             workers=args.workers,
             checkpoint_every=args.checkpoint_every,
+            max_tokens=args.max_tokens,
+            teacher_models=parsed_models,
+            assignment=args.assignment,
         )
         total = len(traces)
         passed = sum(1 for t in traces if t.deterministic_checks and t.deterministic_checks.all_passed)
@@ -811,6 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
                 "segment_id": t.segment.segment_id,
                 "kind": t.segment.kind,
                 "reading_mode": t.reading_mode,
+                "model_artifact_id": t.lineage.model_artifact_id,
                 "failures": [
                     {"name": c.name, "score": c.score, "details": c.details}
                     for c in (t.deterministic_checks.checks if t.deterministic_checks else [])
@@ -830,6 +1061,7 @@ def main(argv: list[str] | None = None) -> int:
             "avg_length_budget": lb_avg,
             "total_input_tokens": sum(t.input_tokens or 0 for t in traces),
             "total_output_tokens": sum(t.output_tokens or 0 for t in traces),
+            "by_teacher": _summarize_by_teacher(traces),
             "corpus_version": traces[-1].lineage.corpus_version if traces else get_corpus_version(),
             "prompt_uri": traces[-1].lineage.prompt_uri if traces else None,
             "failed_items": failed_items,
@@ -844,12 +1076,16 @@ def main(argv: list[str] | None = None) -> int:
         run_judge_on_first=not args.skip_judge,
         samples_dir=args.samples_dir,
         output_path=args.output,
+        teacher_models=parsed_models,
+        max_tokens=args.max_tokens,
     )
     summary = {
         "trace_count": len(traces),
+        "by_teacher": _summarize_by_teacher(traces),
         "traces": [
             {
                 "trace_id": t.lineage.trace_id,
+                "model_artifact_id": t.lineage.model_artifact_id,
                 "doc_id": t.segment.doc_id,
                 "segment_id": t.segment.segment_id,
                 "kind": t.segment.kind,
