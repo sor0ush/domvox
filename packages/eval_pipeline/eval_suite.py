@@ -14,13 +14,14 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+import sys
 
 import mlflow
 import mlflow.genai
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.genai.scorers import Guidelines
 
-from contracts.schema import AgentTrace, HumanReview, StrictModel
+from contracts.schema import AgentTrace, HumanReview, JudgeReview, StrictModel
 from packages.eval_pipeline.clients import (
     REPO_ROOT,
     get_judge_base_url,
@@ -30,8 +31,13 @@ from packages.eval_pipeline.clients import (
 from packages.eval_pipeline.html_parser import parse_html_segments
 from packages.eval_pipeline.mlflow_tracking import DEFAULT_EXPERIMENT_NAME, configure_mlflow
 from packages.eval_pipeline.privacy import assert_file_is_pii_safe
-from packages.eval_pipeline.teacher_agent import SPOKEN_CLARITY_GUIDELINES
-from packages.eval_pipeline.verifiers import length_budget, numeric_parity, tts_hygiene
+from packages.eval_pipeline.teacher_agent import SPOKEN_CLARITY_GUIDELINES, save_agent_traces_jsonl
+from packages.eval_pipeline.verifiers import (
+    length_budget,
+    numeric_parity,
+    run_deterministic_verifiers,
+    tts_hygiene,
+)
 
 JUDGE_RUBRIC_PROMPT_NAME = "judge-rubric"
 JUDGE_RUBRIC_ALIAS = "aligned-v1"
@@ -421,12 +427,19 @@ def _coerce_bool_verdict(value: Any) -> bool:
 
 
 def _extract_item_id(inputs_obj: Any) -> str | None:
+    if isinstance(inputs_obj, str):
+        stripped = inputs_obj.strip()
+        if stripped.startswith("{"):
+            try:
+                inputs_obj = json.loads(stripped)
+            except json.JSONDecodeError:
+                return None
     if isinstance(inputs_obj, dict):
         if "item_id" in inputs_obj and inputs_obj["item_id"]:
             return str(inputs_obj["item_id"])
         nested = inputs_obj.get("inputs")
-        if isinstance(nested, dict) and nested.get("item_id"):
-            return str(nested["item_id"])
+        if isinstance(nested, (dict, str)):
+            return _extract_item_id(nested)
     return None
 
 
@@ -641,17 +654,239 @@ def evaluate_judge_calibration(
     return report
 
 
+def score_traces_with_judge(
+    input_paths: list[Path],
+    output_path: Path,
+    *,
+    chunk_size: int = 25,
+    max_workers: int = 4,
+    resume: bool = True,
+    only_det_passing: bool = True,
+    aligned_version: str = f"prompts:/{JUDGE_RUBRIC_PROMPT_NAME}/1@{JUDGE_RUBRIC_ALIAS}",
+    tracking_uri: str | None = None,
+    experiment_name: str = DEFAULT_EXPERIMENT_NAME,
+    guidelines: list[str] | None = None,
+    scorer_override: Any | None = None,
+    judge_model_override: str | None = None,
+) -> dict[str, Any]:
+    """Re-verify traces deterministically and score eligible traces with the calibrated Judge."""
+    if scorer_override is None:
+        load_project_env()
+    configure_mlflow(tracking_uri=tracking_uri, experiment_name=experiment_name)
+    os.environ["MLFLOW_GENAI_EVAL_MAX_WORKERS"] = str(max(1, min(4, max_workers)))
+
+    rubric = list(guidelines) if guidelines is not None else list(SPOKEN_CLARITY_GUIDELINES)
+    if scorer_override is not None:
+        judge_scorer = scorer_override
+        resolved_model = judge_model_override or "override-scorer"
+    else:
+        resolved_model = judge_model_override or get_judge_model()
+        judge_scorer = Guidelines(
+            name=SPOKEN_CLARITY_SCORER_NAME,
+            guidelines=rubric,
+            model=resolved_model,
+        )
+
+    # Deduplicate by trace_id preserving input order.
+    traces_by_id: dict[str, AgentTrace] = {}
+    for path in input_paths:
+        for trace in _read_jsonl(path, AgentTrace):
+            tid = trace.lineage.trace_id
+            if tid not in traces_by_id:
+                traces_by_id[tid] = trace
+
+    # Resume existing JudgeReview attachments from output_path if present.
+    existing_judges: dict[str, JudgeReview] = {}
+    if resume and output_path.is_file():
+        for prev in _read_jsonl(output_path, AgentTrace):
+            if prev.judge_review is not None:
+                existing_judges[prev.lineage.trace_id] = prev.judge_review
+
+    all_traces: list[AgentTrace] = []
+    for trace in traces_by_id.values():
+        checks = run_deterministic_verifiers(
+            trace.segment.raw_html,
+            trace.spoken_text,
+            reading_mode=trace.reading_mode,
+            kind=trace.segment.kind,
+            row_count=trace.segment.row_count,
+        )
+        attached_judge = trace.judge_review or existing_judges.get(trace.lineage.trace_id)
+        all_traces.append(
+            trace.model_copy(
+                update={
+                    "deterministic_checks": checks,
+                    "judge_review": attached_judge,
+                }
+            )
+        )
+
+    eligible_indices = [
+        idx
+        for idx, trace in enumerate(all_traces)
+        if trace.judge_review is None
+        and (
+            not only_det_passing
+            or (trace.deterministic_checks is not None and trace.deterministic_checks.all_passed)
+        )
+    ]
+
+    resolved_chunk = max(1, chunk_size)
+    total_eligible = len(eligible_indices)
+    judged_now = 0
+
+    for start in range(0, total_eligible, resolved_chunk):
+        batch_indices = eligible_indices[start : start + resolved_chunk]
+        batch_items = [
+            CalibrationItem(
+                item_id=all_traces[idx].lineage.trace_id,
+                trace_id=all_traces[idx].lineage.trace_id,
+                doc_id=all_traces[idx].segment.doc_id,
+                segment_id=all_traces[idx].segment.segment_id,
+                kind=all_traces[idx].segment.kind,
+                reading_mode=all_traces[idx].reading_mode,
+                row_count=all_traces[idx].segment.row_count,
+                surrounding_context=all_traces[idx].segment.surrounding_context.model_dump(),
+                raw_html=all_traces[idx].segment.raw_html,
+                spoken_text=all_traces[idx].spoken_text,
+                expected_pass=True,
+                category=f"{all_traces[idx].segment.kind}_{all_traces[idx].reading_mode}",
+            )
+            for idx in batch_indices
+        ]
+        eval_data = [
+            {
+                "inputs": {
+                    "item_id": item.item_id,
+                    "doc_id": item.doc_id,
+                    "segment_id": item.segment_id,
+                    "kind": item.kind,
+                    "reading_mode": item.reading_mode,
+                    "row_count": item.row_count,
+                    "surrounding_context": item.surrounding_context,
+                    "raw_html": item.raw_html,
+                },
+                "outputs": item.spoken_text,
+            }
+            for item in batch_items
+        ]
+        eval_result = mlflow.genai.evaluate(
+            data=eval_data,
+            scorers=[judge_scorer],
+        )
+        outcomes = _extract_eval_outcomes(eval_result, batch_items, SPOKEN_CLARITY_SCORER_NAME)
+
+        chunk_pass = 0
+        for idx in batch_indices:
+            trace = all_traces[idx]
+            tid = trace.lineage.trace_id
+            out = outcomes[tid]
+            passed = bool(out["judge_pass"])
+            if passed:
+                chunk_pass += 1
+            judge_review = JudgeReview(
+                trace_id=tid,
+                scorer_name=SPOKEN_CLARITY_SCORER_NAME,
+                passed=passed,
+                score=1.0 if passed else 0.0,
+                rationale=str(out["rationale"]).strip() or f"{SPOKEN_CLARITY_SCORER_NAME}={out['raw_value']}",
+                failure_tags=[],
+                judge_model=resolved_model,
+                judge_input_tokens=out["judge_input_tokens"],
+                judge_output_tokens=out["judge_output_tokens"],
+                aligned_version=aligned_version,
+                lineage=trace.lineage.model_copy(update={"label_source": "calibrated_judge_v1"}),
+            )
+            all_traces[idx] = trace.model_copy(update={"judge_review": judge_review})
+
+        judged_now += len(batch_indices)
+        save_agent_traces_jsonl(all_traces, output_path)
+        print(
+            f"[judge {judged_now}/{total_eligible}] chunk={len(batch_indices)} "
+            f"passed={chunk_pass}/{len(batch_indices)} saved={output_path}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    # Always persist final re-scored traces even if 0 new traces needed judging.
+    if total_eligible == 0:
+        save_agent_traces_jsonl(all_traces, output_path)
+
+    by_kind_mode: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"total": 0, "det_passed": 0, "judged": 0, "both_passed": 0, "judge_rejected": 0}
+    )
+    det_passed = 0
+    judged_count = 0
+    both_passed = 0
+    judge_rejected = 0
+    total_in_tok = 0
+    total_out_tok = 0
+
+    for trace in all_traces:
+        bucket = by_kind_mode[f"{trace.segment.kind}_{trace.reading_mode}"]
+        bucket["total"] += 1
+        d_ok = bool(trace.deterministic_checks and trace.deterministic_checks.all_passed)
+        if d_ok:
+            det_passed += 1
+            bucket["det_passed"] += 1
+        if trace.judge_review is not None:
+            judged_count += 1
+            bucket["judged"] += 1
+            total_in_tok += trace.judge_review.judge_input_tokens or 0
+            total_out_tok += trace.judge_review.judge_output_tokens or 0
+            if trace.judge_review.passed:
+                if d_ok:
+                    both_passed += 1
+                    bucket["both_passed"] += 1
+            else:
+                judge_rejected += 1
+                bucket["judge_rejected"] += 1
+
+    return {
+        "output_path": str(output_path),
+        "total_traces": len(all_traces),
+        "det_passed": det_passed,
+        "det_failed": len(all_traces) - det_passed,
+        "judged_count": judged_count,
+        "judged_this_run": judged_now,
+        "both_passed": both_passed,
+        "judge_rejected": judge_rejected,
+        "total_judge_input_tokens": total_in_tok,
+        "total_judge_output_tokens": total_out_tok,
+        "by_kind_mode": dict(sorted(by_kind_mode.items())),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run domvox MLflow 3 Judge calibration suite.")
-    parser.add_argument("--calibrate", action="store_true", help="Run T-14 Judge calibration.")
+    parser = argparse.ArgumentParser(description="Run domvox MLflow 3 Judge calibration or batch scoring.")
+    mode_group = parser.add_mutually_exclusive_group(required=True)
+    mode_group.add_argument("--calibrate", action="store_true", help="Run T-14 Judge calibration.")
+    mode_group.add_argument("--score-traces", action="store_true", help="Score traces in chunks with calibrated Judge.")
     parser.add_argument("--n-positive", type=int, default=12, help="Approved positive traces (default 12).")
     parser.add_argument("--n-negative", type=int, default=8, help="Negative contrast items (default 8).")
-    parser.add_argument("--max-workers", type=int, default=2, help="Concurrent MLflow eval workers (default 2).")
+    parser.add_argument("--input", action="append", type=Path, default=[], help="Input traces JSONL (repeatable).")
+    parser.add_argument("--output", type=Path, default=None, help="Output JSONL for --score-traces.")
+    parser.add_argument("--chunk-size", type=int, default=25, help="Chunk size for --score-traces (default 25).")
+    parser.add_argument("--max-workers", type=int, default=4, help="Concurrent MLflow eval workers (default 4).")
+    parser.add_argument("--resume", action="store_true", help="Resume --score-traces from existing --output.")
+    parser.add_argument("--score-all", action="store_true", help="Also judge traces that failed deterministic checks.")
     parser.add_argument("--no-register", action="store_true", help="Skip MLflow rubric/scorer registration.")
     args = parser.parse_args(argv)
 
-    if not args.calibrate:
-        parser.error("Pass --calibrate to run T-14 Judge calibration.")
+    if args.score_traces:
+        if not args.input:
+            parser.error("--score-traces requires at least one --input JSONL path.")
+        resolved_out = args.output or (REPO_ROOT / "artifacts" / "t15_judged_traces.jsonl")
+        summary = score_traces_with_judge(
+            input_paths=args.input,
+            output_path=resolved_out,
+            chunk_size=args.chunk_size,
+            max_workers=args.max_workers,
+            resume=args.resume,
+            only_det_passing=not args.score_all,
+        )
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
 
     report = evaluate_judge_calibration(
         n_positive=args.n_positive,

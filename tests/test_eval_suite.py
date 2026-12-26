@@ -176,3 +176,64 @@ def test_evaluate_judge_calibration_end_to_end_and_isolation(
     monkeypatch.setenv("JUDGE_MODEL", "openai:/fake-judge")
     with pytest.raises(RuntimeError, match="Credential isolation violation"):
         get_judge_model()
+
+
+def test_score_traces_with_judge_chunked_and_resumable(tmp_path: Path) -> None:
+    from packages.eval_pipeline.eval_suite import _extract_item_id, score_traces_with_judge
+
+    # Verify JSON-stringified request extraction helper.
+    assert _extract_item_id(json.dumps({"inputs": {"item_id": "tr-json-1"}})) == "tr-json-1"
+
+    traces_path, _ = _write_synthetic_traces_and_labels(tmp_path)
+    out_path = tmp_path / "artifacts" / "judged.jsonl"
+    tracking_uri = f"sqlite:///{(tmp_path / 'mlruns_score.db').as_posix()}"
+
+    # Use clean spoken prose that passes deterministic checks? The synthetic helper uses
+    # a short generic string, so pass only_det_passing=False and verify pass/reject split.
+    calls: list[str] = []
+
+    @scorer(name="spoken_clarity")
+    def mock_batch_judge(inputs: dict, outputs: str) -> Feedback:
+        item_id = str(inputs["item_id"])
+        calls.append(item_id)
+        reject = item_id.endswith("002")
+        return Feedback(
+            name="spoken_clarity",
+            value="no" if reject else "yes",
+            rationale="rejected in mock" if reject else "clean mock pass",
+        )
+
+    s1 = score_traces_with_judge(
+        input_paths=[traces_path],
+        output_path=out_path,
+        chunk_size=3,
+        max_workers=1,
+        resume=False,
+        only_det_passing=False,
+        tracking_uri=tracking_uri,
+        experiment_name="test-score-traces",
+        scorer_override=mock_batch_judge,
+        judge_model_override="openai:/mock-judge",
+    )
+    assert s1["total_traces"] >= 6
+    assert s1["judged_count"] == s1["total_traces"]
+    assert s1["judge_rejected"] == 1
+    assert out_path.is_file()
+    assert_file_is_pii_safe(out_path)
+    first_call_count = len(calls)
+
+    # Re-running with resume=True must skip all already-judged traces.
+    s2 = score_traces_with_judge(
+        input_paths=[traces_path],
+        output_path=out_path,
+        chunk_size=3,
+        max_workers=1,
+        resume=True,
+        only_det_passing=False,
+        tracking_uri=tracking_uri,
+        experiment_name="test-score-traces",
+        scorer_override=mock_batch_judge,
+        judge_model_override="openai:/mock-judge",
+    )
+    assert s2["judged_this_run"] == 0
+    assert len(calls) == first_call_count
