@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Linear Algebra and Attention Equations</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.6; }
+    .eq-box { margin: 14px 0; padding: 12px; background: #f8fafc; border-left: 3px solid #64748b; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Scaled Dot-Product Attention &amp; Regularized Loss</h1>
+    <p>In a transformer layer with head dimension <math><msub><mi>d</mi><mi>k</mi></msub></math>, dividing the similarity matrix by <math><msqrt><msub><mi>d</mi><mi>k</mi></msub></msqrt></math> keeps softmax gradients well-conditioned.</p>
+    <div class="eq-box">
+      <math display="block">
+        <mrow>
+          <mi>Attention</mi><mo>(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo>)</mo>
+          <mo>=</mo>
+          <mi>softmax</mi>
+          <mo>(</mo>
+          <mfrac>
+            <mrow><mi>Q</mi><msup><mi>K</mi><mi>T</mi></msup></mrow>
+            <msqrt><msub><mi>d</mi><mi>k</mi></msub></msqrt>
+          </mfrac>
+          <mo>)</mo>
+          <mi>V</mi>
+        </mrow>
+      </math>
+    </div>
+    <p>The trace of a square matrix <math><mi>A</mi><mo>&isin;</mo><msup><mi>&Ropf;</mi><mrow><mi>n</mi><mo>&times;</mo><mi>n</mi></mrow></msup></math> equals the sum of its diagonal entries:</p>
+    <div class="eq-box">
+      <math display="block">
+        <mrow>
+          <mi>tr</mi><mo>(</mo><mi>A</mi><mo>)</mo>
+          <mo>=</mo>
+          <munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover>
+          <msub><mi>a</mi><mrow><mi>i</mi><mi>i</mi></mrow></msub>
+        </mrow>
+      </math>
+    </div>
+    <p>Ridge regression adds an L2 penalty controlled by hyperparameter <math><mi>&lambda;</mi><mo>&ge;</mo><mn>0</mn></math>:</p>
+    <div class="eq-box">
+      <math display="block">
+        <mrow>
+          <mi>L</mi><mo>(</mo><mi>w</mi><mo>)</mo>
+          <mo>=</mo>
+          <mfrac><mn>1</mn><mi>n</mi></mfrac>
+          <munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover>
+          <msup><mrow><mo>(</mo><msub><mi>y</mi><mi>i</mi></msub><mo>-</mo><msup><mi>w</mi><mi>T</mi></msup><msub><mi>x</mi><mi>i</mi></msub><mo>)</mo></mrow><mn>2</mn></msup>
+          <mo>+</mo>
+          <mi>&lambda;</mi><msup><mrow><mo>&Vert;</mo><mi>w</mi><mo>&Vert;</mo></mrow><mn>2</mn></msup>
+        </mrow>
+      </math>
+    </div>
+    <ul>
+      <li><strong>Q, K, V:</strong> Query, key, and value projection matrices.</li>
+      <li><strong>n:</strong> Number of training examples in the batch.</li>
+      <li><strong>w:</strong> Learned weight vector.</li>
+    </ul>
+  </article>
+</body>
+</html>

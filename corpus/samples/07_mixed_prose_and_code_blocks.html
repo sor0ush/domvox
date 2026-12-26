@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Webhook Verification Guide</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 800px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.55; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radius: 6px; overflow-x: auto; font-size: 13px; }
+    code { font-family: ui-monospace, monospace; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }
+    pre code { background: transparent; padding: 0; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
+    thead th { background: #f1f5f9; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Verifying Webhook Signatures</h1>
+    <p>Every outbound delivery includes the <code>X-Demo-Signature</code> header computed with HMAC-SHA256 over the raw request body. Reject any request whose timestamp skew exceeds 300 seconds.</p>
+    <h2>Python Verification Example</h2>
+    <pre><code class="language-python">import hashlib
+import hmac
+
+def verify_signature(raw_body: bytes, header_sig: str, secret: bytes) -&gt; bool:
+    digest = hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(digest, header_sig)</code></pre>
+    <h2>Sample Event Payload</h2>
+    <pre><code class="language-json">{
+  "event_id": "evt_000123",
+  "type": "job.completed",
+  "duration_ms": 1480,
+  "items_processed": 42
+}</code></pre>
+    <h2>Expected Status Codes</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>HTTP Status</th>
+          <th>Meaning</th>
+          <th>Retry Behavior</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>200</td><td>Accepted</td><td>No retry</td></tr>
+        <tr><td>400</td><td>Invalid signature or JSON</td><td>No retry</td></tr>
+        <tr><td>429</td><td>Receiver throttled</td><td>Exponential backoff (up to 6 tries)</td></tr>
+        <tr><td>503</td><td>Temporary outage</td><td>Retry after 30 s, max 12 tries</td></tr>
+      </tbody>
+    </table>
+  </article>
+</body>
+</html>

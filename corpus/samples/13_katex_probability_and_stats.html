@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Confidence Intervals and ANOVA Summary</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.55; }
+    .katex-display { display: block; margin: 14px 0; text-align: center; background: #f8fafc; padding: 10px; border-radius: 6px; }
+    .katex-html { display: none; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { background: #f1f5f9; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Confidence Intervals &amp; One-Way ANOVA</h1>
+    <p>A two-sided <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mn>95</mn><mo>%</mo></mrow></math></span><span class="katex-html" aria-hidden="true">95%</span></span> confidence interval for the population mean is given by:</p>
+    <span class="katex-display">
+      <span class="katex">
+        <span class="katex-mathml">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+            <mrow>
+              <mover><mi>x</mi><mo>&macr;</mo></mover>
+              <mo>&plusmn;</mo>
+              <msub><mi>z</mi><mrow><mi>&alpha;</mi><mo>/</mo><mn>2</mn></mrow></msub>
+              <mfrac><mi>s</mi><msqrt><mi>n</mi></msqrt></mfrac>
+            </mrow>
+          </math>
+        </span>
+        <span class="katex-html" aria-hidden="true">x_bar +/- z_{alpha/2} * (s / sqrt(n))</span>
+      </span>
+    </span>
+    <p>To test goodness of fit across <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>k</mi></math></span><span class="katex-html" aria-hidden="true">k</span></span> categories, compute Pearson's chi-square statistic:</p>
+    <span class="katex-display">
+      <span class="katex">
+        <span class="katex-mathml">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+            <mrow>
+              <msup><mi>&chi;</mi><mn>2</mn></msup>
+              <mo>=</mo>
+              <munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>k</mi></munderover>
+              <mfrac>
+                <msup><mrow><mo>(</mo><msub><mi>O</mi><mi>i</mi></msub><mo>-</mo><msub><mi>E</mi><mi>i</mi></msub><mo>)</mo></mrow><mn>2</mn></msup>
+                <msub><mi>E</mi><mi>i</mi></msub>
+              </mfrac>
+            </mrow>
+          </math>
+        </span>
+        <span class="katex-html" aria-hidden="true">chi^2 = sum (O_i - E_i)^2 / E_i</span>
+      </span>
+    </span>
+    <table>
+      <caption>Synthetic one-way ANOVA table across 4 treatment groups (N = 120)</caption>
+      <thead>
+        <tr>
+          <th>Source</th>
+          <th>df</th>
+          <th>SS</th>
+          <th>MS</th>
+          <th>F</th>
+          <th>p-value</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Between Groups</td><td>3</td><td>42.84</td><td>14.28</td><td>6.15</td><td>0.0006</td></tr>
+        <tr><td>Within Groups</td><td>116</td><td>269.12</td><td>2.32</td><td>—</td><td>—</td></tr>
+        <tr><td><strong>Total</strong></td><td><strong>119</strong></td><td><strong>311.96</strong></td><td>—</td><td>—</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </article>
+</body>
+</html>

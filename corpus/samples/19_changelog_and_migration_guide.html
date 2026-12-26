@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>API v2.0 Migration Guide</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.5; }
+    code { font-family: ui-monospace, monospace; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
+    thead th { background: #f1f5f9; }
+    dt { font-weight: 600; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Release Notes &amp; v1 &rarr; v2 Migration</h1>
+    <p>Version 2.0 stabilizes streaming pagination and removes legacy query flags. Endpoint v1 enters read-only sunset on 2027-06-30.</p>
+    <h2>Key Changes</h2>
+    <dl>
+      <dt>Cursor Pagination</dt>
+      <dd>Replaces integer <code>offset</code> with opaque string <code>next_cursor</code> tokens for stable snapshots.</dd>
+      <dt>Typed Error Envelopes</dt>
+      <dd>Every 4xx/5xx payload now returns <code>error.code</code>, <code>error.message</code>, and <code>error.retryable</code>.</dd>
+    </dl>
+    <table>
+      <caption>Field mapping from v1 to v2</caption>
+      <thead>
+        <tr>
+          <th>v1 Field</th>
+          <th>v2 Field</th>
+          <th>Breaking?</th>
+          <th>Migration Deadline</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>page_offset</code></td><td><code>cursor</code></td><td>Yes</td><td>2027-06-30</td></tr>
+        <tr><td><code>max_items</code></td><td><code>limit</code> (1–250)</td><td>No (alias)</td><td>2027-12-31</td></tr>
+        <tr><td><code>ts_epoch</code></td><td><code>created_at</code> (ISO-8601)</td><td>Yes</td><td>2027-06-30</td></tr>
+      </tbody>
+    </table>
+    <pre><code class="language-diff">- GET /v1/events?page_offset=40&amp;max_items=20
++ GET /v2/events?cursor=eyJpZCI6NDB9&amp;limit=20</code></pre>
+  </article>
+</body>
+</html>

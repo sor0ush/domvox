@@ -1,0 +1,425 @@
+import { describe, expect, test } from "bun:test";
+import type { AgentTrace, SegmentBlock } from "../../../contracts/schema.ts";
+import {
+  DEFAULT_BASE_PAUSE_MS,
+  DEFAULT_WAV_SAMPLE_RATE,
+  computeInterSegmentPauseMs,
+  encodeWav16BitMono,
+  mergePcmBuffers,
+} from "../src/audio/wavEncoder.ts";
+import {
+  ensureTerminalPunctuation,
+  stripArticleNoise,
+} from "../src/dom/speechBaseline.ts";
+import {
+  buildHumanReview,
+  createInitialTrace,
+  serializeTracesToJsonl,
+} from "../src/data/reviews.ts";
+import { preparePastedHtml, sanitizeHtmlForSrcdoc } from "../src/data/samples.ts";
+import {
+  formatTraceSourceBadge,
+  matchBridgeTraceToSegment,
+} from "../src/data/traces.ts";
+import {
+  SUPERTONIC_ENGINE_ID,
+  SUPERTONIC_LANGUAGES,
+  SUPERTONIC_MODEL_ID,
+  chunkTextForTts,
+  clampDenoisingSteps,
+  clampSpeed,
+  encodeSupertonic3Text,
+  getMaxChunkCharsForLanguage,
+  getVoiceStyleUrl,
+  preprocessSupertonic3Text,
+  wrapWithLanguageTag,
+} from "../src/tts/adapter.ts";
+import {
+  buildSynthesisCacheKey,
+  computeLookaheadIndices,
+} from "../src/tts/ttsManager.ts";
+
+function asciiSlice(view: DataView, start: number, len: number): string {
+  let out = "";
+  for (let i = 0; i < len; i += 1) {
+    out += String.fromCharCode(view.getUint8(start + i));
+  }
+  return out;
+}
+
+describe("WAV encoder and PCM merger", () => {
+  test("merges Float32Array buffers with exact zero-filled silence padding at 44.1 kHz", () => {
+    const a = new Float32Array([0.25, -0.25, 0.5]);
+    const b = new Float32Array([0.75, -0.5]);
+    const merged = mergePcmBuffers([a, b], 500, DEFAULT_WAV_SAMPLE_RATE);
+    const expectedSilence = 22050;
+    expect(merged.length).toBe(a.length + expectedSilence + b.length);
+    expect(Array.from(merged.slice(0, 3))).toEqual([0.25, -0.25, 0.5]);
+    expect(Array.from(merged.slice(3, 3 + 10))).toEqual(new Array(10).fill(0));
+    expect(merged[3 + expectedSilence - 1]).toBe(0);
+    expect(Array.from(merged.slice(3 + expectedSilence))).toEqual([0.75, -0.5]);
+  });
+
+  test("writes exact 44-byte RIFF WAVE PCM header and clamps samples", () => {
+    const pcm = new Float32Array([0, 1.5, -1.5, 0.5]);
+    const wav = encodeWav16BitMono(pcm, 44100);
+    expect(wav.byteLength).toBe(44 + pcm.length * 2);
+
+    const view = new DataView(wav);
+    expect(asciiSlice(view, 0, 4)).toBe("RIFF");
+    expect(view.getUint32(4, true)).toBe(36 + pcm.length * 2);
+    expect(asciiSlice(view, 8, 4)).toBe("WAVE");
+    expect(asciiSlice(view, 12, 4)).toBe("fmt ");
+    expect(view.getUint32(16, true)).toBe(16);
+    expect(view.getUint16(20, true)).toBe(1);
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(24, true)).toBe(44100);
+    expect(view.getUint32(28, true)).toBe(88200);
+    expect(view.getUint16(32, true)).toBe(2);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(asciiSlice(view, 36, 4)).toBe("data");
+    expect(view.getUint32(40, true)).toBe(pcm.length * 2);
+
+    expect(view.getInt16(44, true)).toBe(0);
+    expect(view.getInt16(46, true)).toBe(32767);
+    expect(view.getInt16(48, true)).toBe(-32768);
+  });
+
+  test("computes kind-aware structural pauses and merges per-boundary gaps", () => {
+    expect(computeInterSegmentPauseMs("prose", "heading", 0)).toBe(0);
+    const beforeHeading = computeInterSegmentPauseMs("prose", "heading", DEFAULT_BASE_PAUSE_MS);
+    const betweenProse = computeInterSegmentPauseMs("prose", "prose", DEFAULT_BASE_PAUSE_MS);
+    const beforeTable = computeInterSegmentPauseMs("prose", "table", DEFAULT_BASE_PAUSE_MS);
+    expect(beforeHeading).toBeGreaterThan(beforeTable);
+    expect(beforeTable).toBeGreaterThan(betweenProse);
+    expect(computeInterSegmentPauseMs("prose", "heading", DEFAULT_BASE_PAUSE_MS * 2)).toBe(
+      beforeHeading * 2,
+    );
+
+    const a = new Float32Array([0.1, 0.2]);
+    const b = new Float32Array([0.3]);
+    const c = new Float32Array([0.4, 0.5]);
+    const merged = mergePcmBuffers([a, b, c], [100, 500], 1000);
+    expect(merged.length).toBe(2 + 100 + 1 + 500 + 2);
+    expect(merged[2 + 100]).toBeCloseTo(0.3, 5);
+    expect(merged[2 + 100 + 1 + 500]).toBeCloseTo(0.4, 5);
+  });
+});
+
+describe("Track 1 deterministic article hygiene helpers", () => {
+  test("ensures terminal punctuation on headings without duplicating punctuation", () => {
+    expect(ensureTerminalPunctuation("Hourly GPU Pricing")).toBe("Hourly GPU Pricing.");
+    expect(ensureTerminalPunctuation("Why does latency spike?")).toBe("Why does latency spike?");
+    expect(ensureTerminalPunctuation("Summary.")).toBe("Summary.");
+  });
+
+  test("strips bracketed citations and collapses bare URLs to domain name", () => {
+    expect(stripArticleNoise("Throughput doubled[12][edit] in Q4.")).toBe(
+      "Throughput doubled in Q4.",
+    );
+    expect(
+      stripArticleNoise("See https://www.docs.example.com/v2/guide?ref=1 for details."),
+    ).toBe("See docs.example.com for details.");
+  });
+});
+
+describe("Supertonic adapter and look-ahead helpers", () => {
+  test("wraps text with language tags without double-wrapping", () => {
+    expect(wrapWithLanguageTag("Hello world.", "en")).toBe("<en>Hello world.</en>");
+    expect(wrapWithLanguageTag("<en>Already tagged.</en>", "fr")).toBe("<fr>Already tagged.</fr>");
+    expect(wrapWithLanguageTag("<es>Hola mundo", "es")).toBe("<es>Hola mundo</es>");
+  });
+
+  test("clamps steps and speed and resolves voice style URL and language limits", () => {
+    expect(SUPERTONIC_ENGINE_ID).toBe("supertonic-3-onnx");
+    expect(SUPERTONIC_MODEL_ID).toBe("Supertone/supertonic-3");
+    expect(SUPERTONIC_LANGUAGES.length).toBe(32);
+    expect(getMaxChunkCharsForLanguage("ja")).toBe(120);
+    expect(getMaxChunkCharsForLanguage("ko")).toBe(120);
+    expect(getMaxChunkCharsForLanguage("en")).toBe(280);
+    expect(clampDenoisingSteps(1)).toBe(2);
+    expect(clampDenoisingSteps(15)).toBe(10);
+    expect(clampDenoisingSteps(5.4)).toBe(5);
+    expect(clampSpeed(0.2)).toBe(0.7);
+    expect(clampSpeed(2.0)).toBe(1.5);
+    expect(getVoiceStyleUrl("M3")).toBe(
+      "https://huggingface.co/Supertone/supertonic-3/resolve/main/voice_styles/M3.json",
+    );
+  });
+
+  test("preprocesses and encodes Supertonic-3 text cleanly while skipping -1 code points", () => {
+    const cleaned = preprocessSupertonic3Text(
+      "<en>“Hi” — e.g., test@example.com 😀</en>",
+      "en",
+    );
+    expect(cleaned).toBe('<en>"Hi" - for example, test at example.com.</en>');
+    expect(preprocessSupertonic3Text("Already punctuated!", "de")).toBe(
+      "<de>Already punctuated!</de>",
+    );
+
+    const indexer = new Array<number>(200).fill(-1);
+    indexer["<".charCodeAt(0)] = 10;
+    indexer[">".charCodeAt(0)] = 11;
+    indexer["/".charCodeAt(0)] = 12;
+    indexer["e".charCodeAt(0)] = 20;
+    indexer["n".charCodeAt(0)] = 21;
+    indexer["H".charCodeAt(0)] = 30;
+    indexer["i".charCodeAt(0)] = 31;
+    indexer[".".charCodeAt(0)] = 40;
+    const encoded = encodeSupertonic3Text("Hi Ω", "en", indexer);
+    expect(encoded.length).toBe(encoded.textIds.length);
+    expect(encoded.textMask.length).toBe(encoded.length);
+    expect(Array.from(encoded.textIds)).toEqual([
+      10n,
+      20n,
+      21n,
+      11n,
+      30n,
+      31n,
+      40n,
+      10n,
+      12n,
+      20n,
+      21n,
+      11n,
+    ]);
+  });
+
+  test("chunks long spoken prose cleanly within maxChars", () => {
+    const long = Array.from({ length: 12 }, (_, i) => `Row ${i + 1} has value ${i * 10} ms.`).join(
+      " ",
+    );
+    const chunks = chunkTextForTts(long, 90);
+    expect(chunks.length).toBeGreaterThan(2);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(90);
+    }
+  });
+
+  test("computes 2-segment look-ahead indices and distinct cache keys", () => {
+    expect(computeLookaheadIndices(0, 5, 2)).toEqual([1, 2]);
+    expect(computeLookaheadIndices(3, 5, 2)).toEqual([4]);
+    expect(computeLookaheadIndices(4, 5, 2)).toEqual([]);
+
+    const k1 = buildSynthesisCacheKey("seg-001", "Hello", {
+      language: "en",
+      voice: "F1",
+      steps: 5,
+      speed: 1.05,
+    });
+    const k2 = buildSynthesisCacheKey("seg-001", "Hello", {
+      language: "en",
+      voice: "M1",
+      steps: 5,
+      speed: 1.05,
+    });
+    expect(k1).not.toBe(k2);
+  });
+});
+
+describe("Sample sanitization and trace/review contracts", () => {
+  test("strips scripts and inline event handlers from pasted HTML", () => {
+    const dirty = `<p onclick="alert(1)">Hello</p><script>alert(2)</script>`;
+    const clean = sanitizeHtmlForSrcdoc(dirty);
+    expect(clean).not.toContain("<script");
+    expect(clean).not.toContain("onclick");
+    expect(clean).toContain("<p>Hello</p>");
+
+    const doc = preparePastedHtml("<h1>Title</h1><p>Body</p>");
+    expect(doc.source).toBe("pasted");
+    expect(doc.html).toContain("<!DOCTYPE html>");
+    expect(doc.html).toContain("<h1>Title</h1>");
+  });
+
+  test("builds contract-valid AgentTrace and HumanReview payloads", () => {
+    const seg: SegmentBlock = {
+      segment_id: "seg-001",
+      doc_id: "01_saas_pricing_grid",
+      order_index: 0,
+      kind: "prose",
+      raw_html: "<p>Annual billing saves 18%.</p>",
+      plain_text: "Annual billing saves 18%.",
+      surrounding_context: {
+        document_title: "Northstar Cloud — Platform Pricing",
+        heading_path: ["Platform Pricing Plans"],
+        preceding_text: null,
+        following_text: null,
+        caption: null,
+      },
+      reading_mode: "detailed",
+      char_count: 25,
+      row_count: null,
+    };
+
+    const trace = createInitialTrace(seg, seg.plain_text, "corpus-v1", "abc12345");
+    expect(trace.lineage.trace_id).toBe("tr-01_saas_pricing_grid-seg-001-abc12345");
+    expect(trace.lineage.corpus_version).toBe("corpus-v1");
+    expect(trace.lineage.parser_version).toBe("dom-walker-v1");
+    expect(trace.lineage.prompt_uri).toBe("prompts:/domvox-baseline-js/1");
+    expect(trace.lineage.label_source).toBe("baseline_naive");
+    expect(trace.lineage.model_artifact_id).toBe("naive-js-baseline-v1");
+
+    expect(() =>
+      buildHumanReview({
+        trace,
+        verdict: "edit",
+        script_listenability: "fail",
+        voice_delivery: "pass",
+        edited_spoken_text: "   ",
+        failure_tags: ["raw_syntax"],
+        notes: "",
+        tts_engine: SUPERTONIC_ENGINE_ID,
+        listened_duration_ms: 1200,
+      }),
+    ).toThrow();
+
+    const review = buildHumanReview({
+      trace,
+      verdict: "edit",
+      script_listenability: "fail",
+      voice_delivery: "pass",
+      edited_spoken_text: "Annual billing saves eighteen percent.",
+      failure_tags: ["tts_mispronunciation", "tts_mispronunciation"],
+      notes: "Spelled out percentage for clearer prosody.",
+      tts_engine: SUPERTONIC_ENGINE_ID,
+      listened_duration_ms: 1450.7,
+    });
+    expect(review.trace_id).toBe(trace.lineage.trace_id);
+    expect(review.lineage.trace_id).toBe(trace.lineage.trace_id);
+    expect(review.lineage.label_source).toBe("human_audio_verified");
+    expect(review.failure_tags).toEqual(["tts_mispronunciation"]);
+    expect(review.listened_duration_ms).toBe(1451);
+
+    trace.human_review = review;
+    const jsonl = serializeTracesToJsonl([trace]);
+    expect(jsonl.endsWith("\n")).toBe(true);
+    const parsed = JSON.parse(jsonl.trim());
+    expect(parsed.human_review.review_id).toBe(review.review_id);
+  });
+});
+
+describe("Bridge trace overlay matcher", () => {
+  function makeSegment(overrides: Partial<SegmentBlock>): SegmentBlock {
+    return {
+      segment_id: "seg-003",
+      doc_id: "01_saas_pricing_grid",
+      order_index: 2,
+      kind: "table",
+      raw_html: "<table></table>",
+      plain_text: "Monthly subscription tiers Starter Growth Scale Enterprise",
+      surrounding_context: {
+        document_title: "Northstar Cloud",
+        heading_path: ["Pricing"],
+        preceding_text: null,
+        following_text: null,
+        caption: "Monthly subscription tiers",
+      },
+      reading_mode: "detailed",
+      char_count: 58,
+      row_count: 6,
+      ...overrides,
+    };
+  }
+
+  function makeTeacherTrace(
+    segment: SegmentBlock,
+    promptUri: string,
+    mode: "detailed" | "summary",
+    spokenText: string,
+    labelSource: AgentTrace["lineage"]["label_source"] = "teacher_agent",
+  ): AgentTrace {
+    const traceId = `tr-${promptUri.replace(/\W+/g, "")}-${mode}`;
+    return {
+      segment,
+      spoken_text: spokenText,
+      reading_mode: mode,
+      lineage: {
+        corpus_version: "corpus-v1",
+        parser_version: "py-html-v1.0",
+        prompt_uri: promptUri,
+        trace_id: traceId,
+        label_source: labelSource,
+        model_artifact_id: "teacher:demo",
+        provider_base_url: "https://api.example-provider.com/v1",
+      },
+      deterministic_checks: null,
+      judge_review: null,
+      human_review: null,
+      latency_ms: 900,
+      input_tokens: 100,
+      output_tokens: 50,
+      estimated_cost_usd: 0,
+      created_at_iso: "2026-12-26T17:00:00Z",
+    };
+  }
+
+  test("aligns Python seg ID onto JS walker order_index and prefers newest prompt version", () => {
+    const jsSeg = makeSegment({ segment_id: "seg-003", order_index: 2, kind: "table" });
+    const pySeg = makeSegment({
+      segment_id: "01_saas_pricing_grid-seg-002",
+      order_index: 2,
+      kind: "table",
+    });
+
+    const older = makeTeacherTrace(pySeg, "prompts:/table-to-speech/1", "detailed", "Old v1.");
+    const newer = makeTeacherTrace(pySeg, "prompts:/table-to-speech/2", "detailed", "New v2.");
+    const naive = makeTeacherTrace(
+      pySeg,
+      "prompts:/domvox-baseline-js/1",
+      "detailed",
+      "Naive.",
+      "baseline_naive",
+    );
+
+    const matched = matchBridgeTraceToSegment(jsSeg, [older, newer, naive], "detailed");
+    expect(matched?.spoken_text).toBe("New v2.");
+    expect(matched?.lineage.prompt_uri).toBe("prompts:/table-to-speech/2");
+    expect(formatTraceSourceBadge(matched ?? undefined)).toEqual({
+      label: "Teacher · v2",
+      isTeacher: true,
+    });
+    expect(formatTraceSourceBadge(naive)).toEqual({
+      label: "JS Baseline",
+      isTeacher: false,
+    });
+  });
+
+  test("falls back to summary trace when detailed is requested and ignores wrong doc or kind", () => {
+    const jsSeg = makeSegment({
+      doc_id: "06_large_28row_benchmark_table",
+      segment_id: "seg-003",
+      order_index: 2,
+      kind: "table",
+    });
+    const pySeg = makeSegment({
+      doc_id: "06_large_28row_benchmark_table",
+      segment_id: "06_large_28row_benchmark_table-seg-002",
+      order_index: 2,
+      kind: "table",
+    });
+
+    const summaryTrace = makeTeacherTrace(
+      pySeg,
+      "prompts:/table-to-speech/2",
+      "summary",
+      "Next up is the benchmark sweep.",
+    );
+    const matched = matchBridgeTraceToSegment(jsSeg, [summaryTrace], "detailed");
+    expect(matched?.spoken_text).toBe("Next up is the benchmark sweep.");
+    expect(formatTraceSourceBadge(matched ?? undefined)).toEqual({
+      label: "Teacher · v2 · summary",
+      isTeacher: true,
+    });
+
+    expect(
+      matchBridgeTraceToSegment(makeSegment({ doc_id: "other_doc" }), [summaryTrace], "detailed"),
+    ).toBeNull();
+    expect(
+      matchBridgeTraceToSegment(
+        makeSegment({ doc_id: "06_large_28row_benchmark_table", kind: "prose" }),
+        [summaryTrace],
+        "detailed",
+      ),
+    ).toBeNull();
+  });
+});

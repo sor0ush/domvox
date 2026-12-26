@@ -11,8 +11,21 @@ Isolation contract:
 """
 
 import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
 from huggingface_hub import HfApi
 from openai import OpenAI
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_project_env() -> None:
+    """Load repo-local .env without printing values or overriding explicit env vars."""
+    env_path = REPO_ROOT / ".env"
+    if env_path.is_file():
+        load_dotenv(env_path, override=False)
 
 
 def _require_env(name: str) -> str:
@@ -20,6 +33,18 @@ def _require_env(name: str) -> str:
     if not value:
         raise ValueError(f"Required environment variable {name!r} is missing or empty.")
     return value
+
+
+def _sanitize_base_url(value: str) -> str:
+    stripped = value.strip()
+    parsed = urlsplit(stripped)
+    if not parsed.scheme or not parsed.netloc:
+        raise ValueError("Provider base URL must be a valid URL with scheme and host.")
+    if "@" in parsed.netloc:
+        raise ValueError("Provider base URL must not contain embedded credentials.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("Provider base URL must not contain query parameters or fragments.")
+    return stripped
 
 
 def _assert_not_hub_token(secret: str, env_name: str) -> None:
@@ -31,14 +56,29 @@ def _assert_not_hub_token(secret: str, env_name: str) -> None:
         )
 
 
-def get_teacher_client() -> tuple[OpenAI, str]:
+def get_teacher_base_url() -> str:
+    """Return the sanitized TEACHER_BASE_URL for trace lineage metadata."""
+    return _sanitize_base_url(_require_env("TEACHER_BASE_URL"))
+
+
+def get_judge_base_url() -> str | None:
+    """Return the sanitized judge base URL (never TEACHER_BASE_URL or HF_TOKEN)."""
+    for env_name in ("JUDGE_BASE_URL", "OPENAI_BASE_URL"):
+        value = os.environ.get(env_name, "").strip()
+        if value:
+            return _sanitize_base_url(value)
+    return None
+
+
+def get_teacher_client(*, timeout: float = 120.0) -> tuple[OpenAI, str]:
     api_key = _require_env("TEACHER_API_KEY")
-    base_url = _require_env("TEACHER_BASE_URL")
+    base_url = _sanitize_base_url(_require_env("TEACHER_BASE_URL"))
     model = _require_env("TEACHER_MODEL")
     _assert_not_hub_token(api_key, "TEACHER_API_KEY")
     client = OpenAI(
         api_key=api_key,
         base_url=base_url,
+        timeout=timeout,
     )
     return client, model
 

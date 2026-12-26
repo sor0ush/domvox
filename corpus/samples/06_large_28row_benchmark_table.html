@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Local Inference Benchmark Matrix (28 Rows)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 920px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.5; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px; }
+    th, td { border: 1px solid #cbd5e1; padding: 5px 8px; text-align: right; }
+    th:nth-child(1), td:nth-child(1), th:nth-child(3), td:nth-child(3) { text-align: left; }
+    thead th { background: #f1f5f9; }
+    tbody tr:nth-child(even) { background: #f8fafc; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Synthetic Inference Benchmark Sweep</h1>
+    <p>This 28-row table benchmarks synthetic open-weight model configurations to evaluate summary versus detailed spoken reading modes.</p>
+    <table>
+      <caption>Batch-size 1 decoding metrics across quantization formats (synthetic data)</caption>
+      <thead>
+        <tr>
+          <th>Model Config</th>
+          <th>Params (B)</th>
+          <th>Quant</th>
+          <th>VRAM (GB)</th>
+          <th>Throughput (tok/s)</th>
+          <th>TTFT (ms)</th>
+          <th>Cost ($/1M tok)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>SynthSLM-01</td><td>0.5</td><td>fp16</td><td>1.4</td><td>210</td><td>14</td><td>0.03</td></tr>
+        <tr><td>SynthSLM-01</td><td>0.5</td><td>q8</td><td>0.9</td><td>245</td><td>12</td><td>0.02</td></tr>
+        <tr><td>SynthSLM-01</td><td>0.5</td><td>q4</td><td>0.6</td><td>290</td><td>11</td><td>0.02</td></tr>
+        <tr><td>SynthSLM-02</td><td>0.6</td><td>fp16</td><td>1.6</td><td>195</td><td>16</td><td>0.03</td></tr>
+        <tr><td>SynthSLM-02</td><td>0.6</td><td>q8</td><td>1.0</td><td>228</td><td>14</td><td>0.03</td></tr>
+        <tr><td>SynthSLM-02</td><td>0.6</td><td>q4f16</td><td>0.7</td><td>274</td><td>13</td><td>0.02</td></tr>
+        <tr><td>SynthSLM-03</td><td>1.1</td><td>fp16</td><td>2.7</td><td>148</td><td>21</td><td>0.05</td></tr>
+        <tr><td>SynthSLM-03</td><td>1.1</td><td>q8</td><td>1.6</td><td>172</td><td>19</td><td>0.04</td></tr>
+        <tr><td>SynthSLM-03</td><td>1.1</td><td>q4</td><td>1.0</td><td>205</td><td>17</td><td>0.03</td></tr>
+        <tr><td>SynthSLM-04</td><td>1.7</td><td>fp16</td><td>4.1</td><td>118</td><td>26</td><td>0.06</td></tr>
+        <tr><td>SynthSLM-04</td><td>1.7</td><td>q8</td><td>2.4</td><td>140</td><td>23</td><td>0.05</td></tr>
+        <tr><td>SynthSLM-04</td><td>1.7</td><td>q4</td><td>1.4</td><td>169</td><td>20</td><td>0.04</td></tr>
+        <tr><td>SynthMid-05</td><td>3.0</td><td>fp16</td><td>6.8</td><td>86</td><td>34</td><td>0.09</td></tr>
+        <tr><td>SynthMid-05</td><td>3.0</td><td>q8</td><td>3.9</td><td>104</td><td>30</td><td>0.07</td></tr>
+        <tr><td>SynthMid-05</td><td>3.0</td><td>q4</td><td>2.3</td><td>129</td><td>27</td><td>0.06</td></tr>
+        <tr><td>SynthMid-06</td><td>4.0</td><td>fp16</td><td>8.9</td><td>71</td><td>41</td><td>0.12</td></tr>
+        <tr><td>SynthMid-06</td><td>4.0</td><td>q8</td><td>5.1</td><td>89</td><td>36</td><td>0.10</td></tr>
+        <tr><td>SynthMid-06</td><td>4.0</td><td>q4</td><td>3.0</td><td>112</td><td>32</td><td>0.08</td></tr>
+        <tr><td>SynthMid-07</td><td>7.0</td><td>fp16</td><td>15.2</td><td>49</td><td>58</td><td>0.18</td></tr>
+        <tr><td>SynthMid-07</td><td>7.0</td><td>q8</td><td>8.4</td><td>63</td><td>50</td><td>0.14</td></tr>
+        <tr><td>SynthMid-07</td><td>7.0</td><td>q4</td><td>4.8</td><td>82</td><td>44</td><td>0.11</td></tr>
+        <tr><td>SynthMid-08</td><td>8.0</td><td>q8</td><td>9.5</td><td>57</td><td>54</td><td>0.16</td></tr>
+        <tr><td>SynthMid-08</td><td>8.0</td><td>q4</td><td>5.4</td><td>76</td><td>47</td><td>0.12</td></tr>
+        <tr><td>SynthPro-09</td><td>14.0</td><td>q8</td><td>16.2</td><td>35</td><td>81</td><td>0.26</td></tr>
+        <tr><td>SynthPro-09</td><td>14.0</td><td>q4</td><td>9.1</td><td>49</td><td>70</td><td>0.20</td></tr>
+        <tr><td>SynthPro-10</td><td>24.0</td><td>q4</td><td>15.4</td><td>31</td><td>98</td><td>0.34</td></tr>
+        <tr><td>SynthMoE-11</td><td>32.0</td><td>q4</td><td>18.8</td><td>94</td><td>43</td><td>0.24</td></tr>
+        <tr><td>SynthMoE-12</td><td>35.0</td><td>q4</td><td>20.5</td><td>88</td><td>46</td><td>0.27</td></tr>
+      </tbody>
+    </table>
+    <p>Key takeaway: 4-bit quantization reduces VRAM footprint by 55% to 68% across dense models while increasing single-stream throughput by roughly 35%.</p>
+  </article>
+</body>
+</html>

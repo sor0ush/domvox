@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Regional SLA and Latency Schedule</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.5; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: center; }
+    thead th { background: #f1f5f9; }
+    td.region { font-weight: 600; background: #f8fafc; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Regional Service Level Targets</h1>
+    <p>Latency measurements reflect steady-state GET responses measured from edge probes over rolling 30-day windows.</p>
+    <table>
+      <caption>Availability and latency percentiles by region and service tier</caption>
+      <thead>
+        <tr>
+          <th rowspan="2">Region</th>
+          <th rowspan="2">Tier</th>
+          <th rowspan="2">Availability (%)</th>
+          <th colspan="3">Latency (ms)</th>
+        </tr>
+        <tr>
+          <th>p50</th>
+          <th>p95</th>
+          <th>p99</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="region" rowspan="2">US-East</td>
+          <td>Standard</td>
+          <td>99.90</td>
+          <td>18</td>
+          <td>46</td>
+          <td>92</td>
+        </tr>
+        <tr>
+          <td>Premium</td>
+          <td>99.99</td>
+          <td>11</td>
+          <td>27</td>
+          <td>54</td>
+        </tr>
+        <tr>
+          <td class="region" rowspan="2">EU-Central</td>
+          <td>Standard</td>
+          <td>99.90</td>
+          <td>22</td>
+          <td>53</td>
+          <td>108</td>
+        </tr>
+        <tr>
+          <td>Premium</td>
+          <td>99.99</td>
+          <td>14</td>
+          <td>31</td>
+          <td>61</td>
+        </tr>
+        <tr>
+          <td class="region" rowspan="2">AP-East</td>
+          <td>Standard</td>
+          <td>99.85</td>
+          <td>29</td>
+          <td>68</td>
+          <td>134</td>
+        </tr>
+        <tr>
+          <td>Premium</td>
+          <td>99.95</td>
+          <td>19</td>
+          <td>42</td>
+          <td>79</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>Maintenance windows are excluded only when scheduled at least 72 hours in advance on the public status page.</p>
+  </article>
+</body>
+</html>

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>API Rate Limits and Quotas</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.5; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { background: #f1f5f9; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; font-size: 13px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Rate Limits &amp; Burst Quotas</h1>
+    <p>Limits are enforced per project API key using a token bucket algorithm. When exceeded, the server responds with HTTP 429 and a <code>Retry-After</code> header.</p>
+    <ul>
+      <li>Read endpoints share a single RPM pool across regions.</li>
+      <li>Batch endpoints consume tokens proportional to item count:
+        <ul>
+          <li>Small payload (&le; 4 KB): 1 token per item</li>
+          <li>Large payload (&gt; 4 KB): 4 tokens per item</li>
+        </ul>
+      </li>
+    </ul>
+    <table>
+      <caption>Per-tier rate limits</caption>
+      <thead>
+        <tr>
+          <th>Tier</th>
+          <th>Requests (RPM)</th>
+          <th>Tokens (TPM)</th>
+          <th>Burst Cap</th>
+          <th>Retry-After (s)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Sandbox</td><td>60</td><td>40,000</td><td>10</td><td>5</td></tr>
+        <tr><td>Build</td><td>600</td><td>400,000</td><td>50</td><td>2</td></tr>
+        <tr><td>Production</td><td>3,000</td><td>2,500,000</td><td>200</td><td>1</td></tr>
+      </tbody>
+    </table>
+    <pre><code class="language-bash">curl -sS https://api.example.com/v1/items \
+  -H "Authorization: Bearer $API_KEY" \
+  -D - | grep -iE 'http/|retry-after|x-ratelimit'</code></pre>
+  </article>
+</body>
+</html>

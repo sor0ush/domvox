@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import mlflow
+import mlflow.genai
+
+from packages.eval_pipeline.html_parser import extract_visible_text, parse_html_segments
+from packages.eval_pipeline.mlflow_tracking import configure_mlflow
+from packages.eval_pipeline.verifiers import (
+    compute_grpo_reward,
+    length_budget,
+    numeric_parity,
+    run_deterministic_verifiers,
+    score_length_budget,
+    score_numeric_parity,
+    score_tts_hygiene,
+    tts_hygiene,
+)
+
+SAMPLES_DIR = Path(__file__).resolve().parents[1] / "corpus" / "samples"
+
+
+def test_extract_visible_text_handles_katex_entities_and_footnotes() -> None:
+    html = (
+        '<table><tr><td>99.95% uptime&#10003;<sup>1</sup></td>'
+        '<td>&euro;18.50&nbsp;&plusmn;&nbsp;&euro;1.20</td></tr></table>'
+    )
+    text = extract_visible_text(html)
+    assert "99.95%" in text
+    assert "10003" not in text
+    assert "✓" in text
+    assert "€18.50" in text
+    assert "±" in text
+    assert "1 " not in text
+
+    katex_doc = (SAMPLES_DIR / "04_katex_calculus_and_algebra.html").read_text(encoding="utf-8")
+    katex_text = extract_visible_text(katex_doc)
+    assert "exp(-0.5" not in katex_text
+    assert "sum_{k=0}" not in katex_text
+
+
+def test_numeric_parity_detailed_table_words_cents_free_and_units() -> None:
+    html = (
+        "<table>"
+        "<caption>Monthly rates (USD)</caption>"
+        "<tr><th>Tier</th><th>Price</th><th>Calls</th><th>Latency (ms)</th></tr>"
+        "<tr><td>Starter</td><td>$0</td><td>50,000</td><td>18</td></tr>"
+        "<tr><td>Growth</td><td>$29/mo</td><td>1,000,000</td><td>11</td></tr>"
+        "<tr><td>Overage</td><td>$0.45</td><td>100,000</td><td>99.95%</td></tr>"
+        "</table>"
+    )
+    spoken = (
+        "Monthly rates in US dollars. The Starter tier is free, includes fifty thousand calls, "
+        "and has eighteen milliseconds latency. The Growth tier costs twenty-nine dollars per month, "
+        "includes one million calls, and has eleven milliseconds latency. Overage is forty-five cents "
+        "per one hundred thousand calls at ninety-nine point nine five percent uptime."
+    )
+    res = score_numeric_parity(html, spoken, reading_mode="detailed")
+    assert res.passed, res.details
+    assert res.score == 1.0
+
+
+def test_numeric_parity_detects_missing_number_and_missing_unit() -> None:
+    html = (
+        "<table><tr><th>Region</th><th>Delta</th><th>Latency (ms)</th></tr>"
+        "<tr><td>US</td><td>+110 bps</td><td>46</td></tr></table>"
+    )
+    dropped_num = "The US region shows a delta of 110 basis points."
+    res_num = score_numeric_parity(html, dropped_num)
+    assert not res_num.passed
+    assert "46" in res_num.details
+    assert "unit:ms" in res_num.details
+
+    dropped_unit = "The US region shows 110 and 46."
+    res_unit = score_numeric_parity(html, dropped_unit)
+    assert not res_unit.passed
+    assert "unit:bps" in res_unit.details
+    assert "unit:ms" in res_unit.details
+
+
+def test_numeric_parity_ignores_footnote_sup_and_html_attrs() -> None:
+    html = (
+        '<table><tr><th colspan="3">SLA</th></tr>'
+        '<tr><td>Enterprise</td><td>99.95%&#10003;<sup>1</sup></td><td>€15.00</td></tr></table>'
+    )
+    spoken = "For the enterprise SLA, availability is 99.95 percent and the fee is 15 euros."
+    res = score_numeric_parity(html, spoken)
+    assert res.passed, res.details
+
+
+def test_numeric_parity_katex_gaussian_and_large_summary() -> None:
+    katex_html = (SAMPLES_DIR / "04_katex_calculus_and_algebra.html").read_text(encoding="utf-8")
+    katex_segs = parse_html_segments(katex_html, "04_katex")
+    gaussian = next(s for s in katex_segs if s.kind == "math" and "sigma" in s.raw_html.lower())
+    spoken_math = (
+        "f of x equals one over sigma times the square root of two pi, times e raised to "
+        "negative one half times the quantity x minus mu over sigma squared."
+    )
+    math_res = score_numeric_parity(gaussian.raw_html, spoken_math, reading_mode="detailed")
+    assert math_res.passed, math_res.details
+
+    large_html = (SAMPLES_DIR / "06_large_28row_benchmark_table.html").read_text(encoding="utf-8")
+    large_segs = parse_html_segments(large_html, "06_large")
+    large_table = next(s for s in large_segs if s.kind == "table")
+    assert large_table.row_count == 28
+    assert large_table.reading_mode == "summary"
+
+    good_summary = (
+        "This benchmark table covers 28 model configurations across 7 columns, reporting VRAM in "
+        "gigabytes, throughput in tokens per second, time to first token in milliseconds, and cost "
+        "in dollars per one million tokens. Memory footprint ranges from 0.6 gigabytes up to "
+        "20.5 gigabytes, throughput spans 31 to 290 tokens per second, latency runs from 11 to 98 "
+        "milliseconds, and cost goes from 2 cents to 34 cents per million tokens."
+    )
+    sum_res = score_numeric_parity(
+        large_table.raw_html,
+        good_summary,
+        reading_mode="summary",
+        row_count=large_table.row_count,
+    )
+    assert sum_res.passed, sum_res.details
+
+    hallucinated = good_summary + " One experimental run hit 999.9 milliseconds."
+    bad_sum = score_numeric_parity(
+        large_table.raw_html,
+        hallucinated,
+        reading_mode="summary",
+        row_count=large_table.row_count,
+    )
+    assert not bad_sum.passed
+    assert "999.9" in bad_sum.details
+
+    # Regression: "eleven and ninety-eight" must parse as {11, 98}, never 109.
+    range_summary = (
+        "This table covers 28 rows and 7 columns in gigabytes, tokens per second, milliseconds, "
+        "and US dollars per one million tokens. Throughput runs from thirty-one up to two hundred "
+        "and ninety tokens per second, while latency falls between eleven and ninety-eight "
+        "milliseconds, and memory ranges from zero point six to twenty point five gigabytes."
+    )
+    range_res = score_numeric_parity(
+        large_table.raw_html,
+        range_summary,
+        reading_mode="summary",
+        row_count=large_table.row_count,
+    )
+    assert range_res.passed, range_res.details
+
+    # Regression: "0.5 billion parameters" combines cell "0.5" with column header "Params (B)".
+    scaled_header_summary = (
+        "Here we have a benchmark table of 28 model configurations starting at 0.5 billion "
+        "parameters. Memory spans 0.6 gigabytes to 20.5 gigabytes, throughput runs from 31 "
+        "to 290 tokens per second, latency falls between 11 and 98 milliseconds, and pricing "
+        "ranges from 0.02 to 0.34 dollars per million tokens."
+    )
+    scaled_res = score_numeric_parity(
+        large_table.raw_html,
+        scaled_header_summary,
+        reading_mode="summary",
+        row_count=large_table.row_count,
+    )
+    assert scaled_res.passed, scaled_res.details
+
+    bad_scaled = scaled_header_summary + " One unlisted model has 999.9 billion parameters."
+    bad_scaled_res = score_numeric_parity(
+        large_table.raw_html,
+        bad_scaled,
+        reading_mode="summary",
+        row_count=large_table.row_count,
+    )
+    assert not bad_scaled_res.passed
+
+    dropped_units = (
+        "This table lists 28 configurations with values from 0.6 to 20.5 and 31 to 290 and "
+        "cost from 0.02 to 0.34."
+    )
+    bad_units = score_numeric_parity(
+        large_table.raw_html,
+        dropped_units,
+        reading_mode="summary",
+        row_count=large_table.row_count,
+    )
+    assert not bad_units.passed
+    assert "missing units" in bad_units.details
+
+
+def test_tts_hygiene_passes_clean_and_catches_bad_tokens() -> None:
+    clean = "The Growth plan costs twenty-nine dollars per month with ten included seats."
+    assert score_tts_hygiene(clean).passed
+    assert score_tts_hygiene(clean).score == 1.0
+
+    assert not score_tts_hygiene("").passed
+    assert not score_tts_hygiene("**Bold** text").passed
+    assert not score_tts_hygiene("# Heading").passed
+    assert not score_tts_hygiene("Use `code` here").passed
+    assert not score_tts_hygiene("Col A | Col B").passed
+    assert not score_tts_hygiene("- bullet item").passed
+    assert not score_tts_hygiene(r"\frac{1}{2}").passed
+    assert not score_tts_hygiene("$$x^2$$").passed
+    assert not score_tts_hygiene("<b>raw</b>").passed
+    assert not score_tts_hygiene("cost &euro;10").passed
+    assert not score_tts_hygiene("SLA met ✓").passed
+    assert score_tts_hygiene("Here we have a pricing table comparing four annual plans in US dollars.").passed
+    assert score_tts_hygiene("Here is the formula for the normal probability density function: f of x equals one over sigma.").passed
+    assert not score_tts_hygiene("Sure, here is the spoken version: two dollars.").passed
+    assert not score_tts_hygiene("Here is the spoken prose for this table.").passed
+    assert not score_tts_hygiene("Here's the table summary. Hope this helps!").passed
+    assert not score_tts_hygiene("Spoken version: two dollars.").passed
+
+
+def test_length_budget_modes_and_grpo_reward() -> None:
+    short_table = "<table><tr><th>Item</th><th>Qty</th></tr><tr><td>A</td><td>12</td></tr></table>"
+    ok = score_length_budget(short_table, "Item A has a quantity of twelve.", kind="table")
+    assert ok.passed and ok.score == 1.0
+
+    too_short = score_length_budget(short_table, "Twelve.", kind="table")
+    assert not too_short.passed and 0.0 < too_short.score < 1.0
+
+    large_html = (SAMPLES_DIR / "06_large_28row_benchmark_table.html").read_text(encoding="utf-8")
+    large_table = next(s for s in parse_html_segments(large_html, "06_large") if s.kind == "table")
+    summary_ok = " ".join(["word"] * 60)
+    assert score_length_budget(large_table.raw_html, summary_ok, reading_mode="summary", kind="table").passed
+
+    summary_too_long = " ".join(["word"] * 260)
+    res_long = score_length_budget(
+        large_table.raw_html, summary_too_long, reading_mode="summary", kind="table"
+    )
+    assert not res_long.passed and res_long.score < 1.0
+
+    checks = run_deterministic_verifiers(short_table, "Item A has a quantity of 12.")
+    assert checks.all_passed
+    reward = compute_grpo_reward(short_table, "Item A has a quantity of 12.")
+    assert 0.0 <= reward <= 1.0
+    assert reward == 1.0
+
+
+def test_mlflow3_scorers_direct_and_evaluate(tmp_path: Path) -> None:
+    configure_mlflow(
+        tracking_uri=f"sqlite:///{(tmp_path / 'mlruns.db').as_posix()}",
+        experiment_name="test-verifiers",
+    )
+    sample_input = {
+        "raw_html": "<table><tr><th>GPU</th><th>Price</th></tr><tr><td>L4</td><td>$0.80/hr</td></tr></table>",
+        "kind": "table",
+        "reading_mode": "detailed",
+    }
+    sample_output = "The L4 GPU costs eighty cents per hour."
+
+    fb_num = numeric_parity(inputs=sample_input, outputs=sample_output)
+    fb_hyg = tts_hygiene(inputs=sample_input, outputs=sample_output)
+    fb_len = length_budget(inputs=sample_input, outputs=sample_output)
+    assert fb_num.name == "numeric_parity" and fb_num.value == 1.0
+    assert fb_hyg.name == "tts_hygiene" and fb_hyg.value == 1.0
+    assert fb_len.name == "length_budget" and fb_len.value == 1.0
+
+    eval_result = mlflow.genai.evaluate(
+        data=[{"inputs": sample_input, "outputs": sample_output}],
+        scorers=[numeric_parity, tts_hygiene, length_budget],
+    )
+    assert eval_result.metrics["numeric_parity/mean"] == 1.0
+    assert eval_result.metrics["tts_hygiene/mean"] == 1.0
+    assert eval_result.metrics["length_budget/mean"] == 1.0

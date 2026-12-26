@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import typing
 from pathlib import Path
 
 import pytest
@@ -10,15 +11,16 @@ from openai import OpenAI
 from pydantic import ValidationError
 
 from contracts import (
+    AgentTrace,
     DatasetExportRow,
-    DeterministicVerification,
-    DomSegment,
+    DeterministicChecks,
     EvalBenchmarkSummary,
-    HumanReviewRecord,
-    HumanReviewSubmission,
-    JudgeAssessment,
+    HumanReview,
+    JudgeReview,
     LineageFields,
-    SpokenRewriteTrace,
+    ModelBackend,
+    SegmentBlock,
+    SurroundingContext,
     VerifierCheckResult,
 )
 from packages.eval_pipeline.clients import (
@@ -46,20 +48,36 @@ def _sample_lineage(**overrides: object) -> dict[str, object]:
     return data
 
 
-def _sample_segment() -> dict[str, object]:
-    return {
+def _sample_context(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
+        "document_title": "Synthetic Pricing Sheet",
+        "heading_path": ["Pricing", "Compute Tiers"],
+        "preceding_text": "Compare hourly accelerator prices below.",
+        "following_text": "Prices exclude applicable taxes.",
+        "caption": "Table 1: Hourly accelerator rates (USD/hr)",
+    }
+    data.update(overrides)
+    return data
+
+
+def _sample_segment(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
         "segment_id": "seg-001",
         "doc_id": "doc-001",
         "order_index": 0,
         "kind": "table",
         "raw_html": "<table><tr><th>GPU</th><th>Price</th></tr><tr><td>L4</td><td>$0.80/hr</td></tr></table>",
         "plain_text": "GPU Price L4 $0.80/hr",
-        "context_heading": "Pricing",
+        "surrounding_context": _sample_context(),
+        "reading_mode": "detailed",
         "char_count": 22,
+        "row_count": 1,
     }
+    data.update(overrides)
+    return data
 
 
-def _sample_verification() -> dict[str, object]:
+def _sample_checks() -> dict[str, object]:
     return {
         "all_passed": True,
         "numeric_parity": 1.0,
@@ -76,6 +94,46 @@ def _sample_verification() -> dict[str, object]:
     }
 
 
+def _sample_human_review(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
+        "review_id": "rev-001",
+        "trace_id": "tr-demo-0001",
+        "doc_id": "doc-001",
+        "segment_id": "seg-001",
+        "verdict": "edit",
+        "script_listenability": "pass",
+        "voice_delivery": "fail",
+        "edited_spoken_text": "The L4 GPU costs eighty cents an hour.",
+        "failure_tags": ["bad_prosody", "tts_mispronunciation"],
+        "notes": "Script reads well; voice rushed the unit.",
+        "tts_engine": "supertonic-3-onnx",
+        "listened_duration_ms": 2500.0,
+        "recorded_at_iso": "2026-12-26T12:05:00Z",
+        "mlflow_logged": True,
+        "lineage": _sample_lineage(),
+    }
+    data.update(overrides)
+    return data
+
+
+def _sample_judge_review(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
+        "trace_id": "tr-demo-0001",
+        "scorer_name": "spoken_clarity",
+        "passed": True,
+        "score": 1.0,
+        "rationale": "Clear spoken table mapping with zero markdown.",
+        "failure_tags": [],
+        "judge_model": "openai:/example-judge-model",
+        "judge_input_tokens": 400,
+        "judge_output_tokens": 80,
+        "aligned_version": "aligned-v1",
+        "lineage": _sample_lineage(),
+    }
+    data.update(overrides)
+    return data
+
+
 def _sample_export_row(**overrides: object) -> dict[str, object]:
     data: dict[str, object] = {
         "row_id": "row-001",
@@ -83,13 +141,16 @@ def _sample_export_row(**overrides: object) -> dict[str, object]:
         "doc_id": "doc-001",
         "segment_id": "seg-001",
         "block_kind": "table",
-        "context_heading": "Pricing",
+        "reading_mode": "detailed",
+        "surrounding_context": _sample_context(),
         "raw_html": "<table><tr><th>GPU</th><th>Price</th></tr><tr><td>L4</td><td>$0.80/hr</td></tr></table>",
         "plain_text": "GPU Price L4 $0.80/hr",
         "chosen_spoken_text": "The L4 GPU costs eighty cents per hour.",
         "rejected_spoken_text": None,
+        "script_listenability": "pass",
+        "voice_delivery": "pass",
         "failure_tags": [],
-        "verification": _sample_verification(),
+        "deterministic_checks": _sample_checks(),
         "judge_passed": True,
         "judge_rationale": "Natural spoken prose with exact numeric parity.",
         "corpus_version": "0000000",
@@ -108,63 +169,43 @@ def test_round_trip_all_contract_models() -> None:
     lineage = LineageFields.model_validate(_sample_lineage())
     assert LineageFields.model_validate_json(lineage.model_dump_json()) == lineage
 
-    segment = DomSegment.model_validate(_sample_segment())
-    assert DomSegment.model_validate_json(segment.model_dump_json()) == segment
+    context = SurroundingContext.model_validate(_sample_context())
+    assert SurroundingContext.model_validate_json(context.model_dump_json()) == context
+
+    segment = SegmentBlock.model_validate(_sample_segment())
+    assert SegmentBlock.model_validate_json(segment.model_dump_json()) == segment
 
     check = VerifierCheckResult(name="numeric_parity", passed=True, score=1.0, details="ok")
-    verification = DeterministicVerification(
+    checks = DeterministicChecks(
         all_passed=True,
         numeric_parity=1.0,
         tts_hygiene=1.0,
         length_budget=1.0,
         checks=[check],
     )
+    assert DeterministicChecks.model_validate_json(checks.model_dump_json()) == checks
 
-    trace = SpokenRewriteTrace(
+    human_review = HumanReview.model_validate(_sample_human_review())
+    assert HumanReview.model_validate_json(human_review.model_dump_json()) == human_review
+
+    judge_review = JudgeReview.model_validate(_sample_judge_review())
+    assert JudgeReview.model_validate_json(judge_review.model_dump_json()) == judge_review
+
+    trace = AgentTrace(
         segment=segment,
         spoken_text="The L4 GPU costs eighty cents per hour.",
+        reading_mode="detailed",
         lineage=lineage,
-        verification=verification,
+        deterministic_checks=checks,
+        judge_review=judge_review,
+        human_review=human_review,
         latency_ms=420.5,
         input_tokens=50,
         output_tokens=12,
         estimated_cost_usd=0.0001,
         created_at_iso="2026-12-26T12:00:00Z",
     )
-    assert SpokenRewriteTrace.model_validate_json(trace.model_dump_json()) == trace
-
-    review = HumanReviewSubmission(
-        trace_id="tr-demo-0001",
-        doc_id="doc-001",
-        segment_id="seg-001",
-        verdict="edit",
-        edited_spoken_text="The L4 GPU costs eighty cents an hour.",
-        failure_tags=["unnatural_prosody"],
-        notes="Slightly smoother rhythm.",
-        listened_duration_ms=2500.0,
-        lineage=lineage,
-    )
-    assert HumanReviewSubmission.model_validate_json(review.model_dump_json()) == review
-
-    record = HumanReviewRecord(
-        **review.model_dump(),
-        review_id="rev-001",
-        recorded_at_iso="2026-12-26T12:05:00Z",
-        mlflow_logged=True,
-    )
-    assert HumanReviewRecord.model_validate_json(record.model_dump_json()) == record
-
-    assessment = JudgeAssessment(
-        trace_id="tr-demo-0001",
-        scorer_name="spoken_clarity",
-        passed=True,
-        score=1.0,
-        rationale="Clear spoken table mapping.",
-        judge_model="openai:/example-judge-model",
-        judge_input_tokens=400,
-        judge_output_tokens=80,
-    )
-    assert JudgeAssessment.model_validate_json(assessment.model_dump_json()) == assessment
+    assert AgentTrace.model_validate_json(trace.model_dump_json()) == trace
 
     export_row = DatasetExportRow.model_validate(_sample_export_row())
     assert DatasetExportRow.model_validate_json(export_row.model_dump_json()) == export_row
@@ -186,16 +227,76 @@ def test_round_trip_all_contract_models() -> None:
     assert EvalBenchmarkSummary.model_validate_json(summary.model_dump_json()) == summary
 
 
+def test_human_review_quality_flags_and_failure_tags() -> None:
+    expected_tags = [
+        "dropped_number",
+        "robotic_repetition",
+        "hallucinated_fact",
+        "bad_prosody",
+        "raw_syntax",
+        "tts_mispronunciation",
+    ]
+    review = HumanReview.model_validate(
+        _sample_human_review(
+            verdict="reject",
+            script_listenability="fail",
+            voice_delivery="pass",
+            edited_spoken_text=None,
+            failure_tags=expected_tags,
+        )
+    )
+    assert review.script_listenability == "fail"
+    assert review.voice_delivery == "pass"
+    assert review.failure_tags == expected_tags
+
+    with pytest.raises(ValidationError):
+        HumanReview.model_validate(_sample_human_review(failure_tags=["unknown_tag"]))
+
+    with pytest.raises(ValidationError):
+        HumanReview.model_validate(_sample_human_review(script_listenability="maybe"))
+
+
+def test_trace_id_consistency_and_edit_validation() -> None:
+    with pytest.raises(ValidationError):
+        HumanReview.model_validate(
+            _sample_human_review(verdict="edit", edited_spoken_text="   ")
+        )
+
+    with pytest.raises(ValidationError):
+        HumanReview.model_validate(_sample_human_review(trace_id="tr-mismatch"))
+
+    with pytest.raises(ValidationError):
+        JudgeReview.model_validate(_sample_judge_review(trace_id="tr-mismatch"))
+
+    with pytest.raises(ValidationError):
+        AgentTrace(
+            segment=SegmentBlock.model_validate(_sample_segment()),
+            spoken_text="The L4 GPU costs eighty cents per hour.",
+            lineage=LineageFields.model_validate(_sample_lineage(trace_id="tr-root")),
+            judge_review=JudgeReview.model_validate(_sample_judge_review()),
+            created_at_iso="2026-12-26T12:00:00Z",
+        )
+
+
 @pytest.mark.parametrize("bad_key", ["mlflow.user", "mlflow.source.name", "unexpected_extra"])
 def test_extra_forbid_rejects_metadata_leakage(bad_key: str) -> None:
     with pytest.raises(ValidationError):
         LineageFields.model_validate(_sample_lineage(**{bad_key: "should-fail"}))
 
     with pytest.raises(ValidationError):
+        SurroundingContext.model_validate(_sample_context(**{bad_key: "should-fail"}))
+
+    with pytest.raises(ValidationError):
         DatasetExportRow.model_validate(_sample_export_row(**{bad_key: "should-fail"}))
 
     with pytest.raises(ValidationError):
-        SpokenRewriteTrace.model_validate(
+        HumanReview.model_validate(_sample_human_review(**{bad_key: "should-fail"}))
+
+    with pytest.raises(ValidationError):
+        JudgeReview.model_validate(_sample_judge_review(**{bad_key: "should-fail"}))
+
+    with pytest.raises(ValidationError):
+        AgentTrace.model_validate(
             {
                 "segment": _sample_segment(),
                 "spoken_text": "Spoken output.",
@@ -204,50 +305,6 @@ def test_extra_forbid_rejects_metadata_leakage(bad_key: str) -> None:
                 bad_key: "should-fail",
             }
         )
-
-    with pytest.raises(ValidationError):
-        HumanReviewSubmission.model_validate(
-            {
-                "trace_id": "tr-demo-0001",
-                "doc_id": "doc-001",
-                "segment_id": "seg-001",
-                "verdict": "approve",
-                "lineage": _sample_lineage(),
-                bad_key: "should-fail",
-            }
-        )
-
-
-def test_human_review_edit_requires_non_empty_text() -> None:
-    with pytest.raises(ValidationError):
-        HumanReviewSubmission(
-            trace_id="tr-demo-0001",
-            doc_id="doc-001",
-            segment_id="seg-001",
-            verdict="edit",
-            edited_spoken_text=None,
-            lineage=LineageFields.model_validate(_sample_lineage()),
-        )
-
-    with pytest.raises(ValidationError):
-        HumanReviewSubmission(
-            trace_id="tr-demo-0001",
-            doc_id="doc-001",
-            segment_id="seg-001",
-            verdict="edit",
-            edited_spoken_text="   ",
-            lineage=LineageFields.model_validate(_sample_lineage()),
-        )
-
-    valid = HumanReviewSubmission(
-        trace_id="tr-demo-0001",
-        doc_id="doc-001",
-        segment_id="seg-001",
-        verdict="edit",
-        edited_spoken_text="Corrected spoken sentence.",
-        lineage=LineageFields.model_validate(_sample_lineage()),
-    )
-    assert valid.edited_spoken_text == "Corrected spoken sentence."
 
 
 def test_provider_base_url_validation() -> None:
@@ -281,23 +338,26 @@ def test_python_typescript_schema_parity() -> None:
 
     expected_models = [
         LineageFields,
-        DomSegment,
+        SurroundingContext,
+        SegmentBlock,
         VerifierCheckResult,
-        DeterministicVerification,
-        SpokenRewriteTrace,
-        HumanReviewSubmission,
-        HumanReviewRecord,
-        JudgeAssessment,
+        DeterministicChecks,
+        HumanReview,
+        JudgeReview,
+        AgentTrace,
         DatasetExportRow,
         EvalBenchmarkSummary,
     ]
     for model in expected_models:
         assert f"export interface {model.__name__}" in ts_text
+        for field_name in model.model_fields:
+            assert f"  {field_name}:" in ts_text
 
-    for field_name in LineageFields.model_fields:
-        assert f"  {field_name}:" in ts_text
-    for field_name in DatasetExportRow.model_fields:
-        assert f"  {field_name}:" in ts_text
+    py_backends = typing.get_args(ModelBackend)
+    assert "base_qwen3.5_0.8b" in py_backends
+    assert '"base_qwen3.5_0.8b"' in ts_text
+    assert "base_qwen3_0.6b" not in py_backends
+    assert "base_qwen3_0.6b" not in ts_text
 
 
 def test_clients_credential_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -326,7 +386,6 @@ def test_clients_credential_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(api, HfApi)
     assert api.token == hub_tok
 
-    # Matching HF_HUB_TOKEN must be rejected for Teacher and Judge.
     monkeypatch.setenv("TEACHER_API_KEY", hub_tok)
     with pytest.raises(RuntimeError, match="Credential isolation violation"):
         get_teacher_client()
@@ -336,7 +395,6 @@ def test_clients_credential_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="Credential isolation violation"):
         get_judge_model()
 
-    # Unset HF_HUB_TOKEN must NOT fall back to HF_TOKEN.
     monkeypatch.delenv("HF_HUB_TOKEN", raising=False)
     with pytest.raises(ValueError, match="HF_HUB_TOKEN"):
         get_hub_api()
@@ -360,6 +418,8 @@ def test_export_dataset_rows_jsonl_happy_path(tmp_path: Path) -> None:
     assert len(lines) == 1
     parsed = json.loads(lines[0])
     assert parsed["trace_id"] == "tr-demo-0001"
+    assert parsed["script_listenability"] == "pass"
+    assert parsed["voice_delivery"] == "pass"
     assert "mlflow.user" not in parsed
 
 

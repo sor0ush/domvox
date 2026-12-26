@@ -14,6 +14,9 @@ export const BLOCK_KINDS = [
 ] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 
+export const READING_MODES = ["detailed", "summary"] as const;
+export type ReadingMode = (typeof READING_MODES)[number];
+
 export const LABEL_SOURCES = [
   "manual_html_curated",
   "teacher_agent",
@@ -28,17 +31,16 @@ export type LabelSource = (typeof LABEL_SOURCES)[number];
 export const REVIEW_VERDICTS = ["approve", "reject", "edit"] as const;
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 
+export const QUALITY_FLAGS = ["pass", "fail"] as const;
+export type QualityFlag = (typeof QUALITY_FLAGS)[number];
+
 export const FAILURE_TAGS = [
-  "wrong_number",
-  "missing_unit",
-  "misaligned_cell",
-  "markdown_or_html_leak",
-  "filler_phrase",
-  "too_long",
-  "unnatural_prosody",
-  "math_misread",
-  "truncated",
-  "other",
+  "dropped_number",
+  "robotic_repetition",
+  "hallucinated_fact",
+  "bad_prosody",
+  "raw_syntax",
+  "tts_mispronunciation",
 ] as const;
 export type FailureTag = (typeof FAILURE_TAGS)[number];
 
@@ -47,7 +49,7 @@ export type DatasetSplit = (typeof DATASET_SPLITS)[number];
 
 export const MODEL_BACKENDS = [
   "naive_js",
-  "base_qwen3_0.6b",
+  "base_qwen3.5_0.8b",
   "finetuned_onnx",
   "teacher_frontier",
 ] as const;
@@ -63,15 +65,25 @@ export interface LineageFields {
   provider_base_url: string | null;
 }
 
-export interface DomSegment {
+export interface SurroundingContext {
+  document_title: string | null;
+  heading_path: string[];
+  preceding_text: string | null;
+  following_text: string | null;
+  caption: string | null;
+}
+
+export interface SegmentBlock {
   segment_id: string;
   doc_id: string;
   order_index: number;
   kind: BlockKind;
   raw_html: string;
   plain_text: string;
-  context_heading: string | null;
+  surrounding_context: SurroundingContext;
+  reading_mode: ReadingMode;
   char_count: number;
+  row_count: number | null;
 }
 
 export interface VerifierCheckResult {
@@ -81,7 +93,7 @@ export interface VerifierCheckResult {
   details: string;
 }
 
-export interface DeterministicVerification {
+export interface DeterministicChecks {
   all_passed: boolean;
   numeric_parity: number;
   tts_hygiene: number;
@@ -89,46 +101,51 @@ export interface DeterministicVerification {
   checks: VerifierCheckResult[];
 }
 
-export interface SpokenRewriteTrace {
-  segment: DomSegment;
-  spoken_text: string;
-  lineage: LineageFields;
-  verification: DeterministicVerification | null;
-  latency_ms: number | null;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  estimated_cost_usd: number | null;
-  created_at_iso: string;
-}
-
-export interface HumanReviewSubmission {
+export interface HumanReview {
+  review_id: string;
   trace_id: string;
   doc_id: string;
   segment_id: string;
   verdict: ReviewVerdict;
+  script_listenability: QualityFlag;
+  voice_delivery: QualityFlag;
   edited_spoken_text: string | null;
   failure_tags: FailureTag[];
   notes: string;
   tts_engine: string;
   listened_duration_ms: number | null;
+  recorded_at_iso: string;
+  mlflow_logged: boolean;
   lineage: LineageFields;
 }
 
-export interface HumanReviewRecord extends HumanReviewSubmission {
-  review_id: string;
-  recorded_at_iso: string;
-  mlflow_logged: boolean;
-}
-
-export interface JudgeAssessment {
+export interface JudgeReview {
   trace_id: string;
   scorer_name: string;
   passed: boolean;
   score: number | null;
   rationale: string;
+  failure_tags: FailureTag[];
   judge_model: string;
   judge_input_tokens: number | null;
   judge_output_tokens: number | null;
+  aligned_version: string | null;
+  lineage: LineageFields;
+}
+
+export interface AgentTrace {
+  segment: SegmentBlock;
+  spoken_text: string;
+  reading_mode: ReadingMode;
+  lineage: LineageFields;
+  deterministic_checks: DeterministicChecks | null;
+  judge_review: JudgeReview | null;
+  human_review: HumanReview | null;
+  latency_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  estimated_cost_usd: number | null;
+  created_at_iso: string;
 }
 
 export interface DatasetExportRow {
@@ -137,13 +154,16 @@ export interface DatasetExportRow {
   doc_id: string;
   segment_id: string;
   block_kind: BlockKind;
-  context_heading: string | null;
+  reading_mode: ReadingMode;
+  surrounding_context: SurroundingContext;
   raw_html: string;
   plain_text: string;
   chosen_spoken_text: string;
   rejected_spoken_text: string | null;
+  script_listenability: QualityFlag | null;
+  voice_delivery: QualityFlag | null;
   failure_tags: FailureTag[];
-  verification: DeterministicVerification;
+  deterministic_checks: DeterministicChecks;
   judge_passed: boolean | null;
   judge_rationale: string | null;
   corpus_version: string;

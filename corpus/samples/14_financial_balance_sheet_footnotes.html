@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Condensed Balance Sheet with Footnotes</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 800px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.5; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { background: #e2e8f0; }
+    td.indent { padding-left: 26px; }
+    tr.subtotal td { font-weight: 600; background: #f8fafc; }
+    ol.notes { font-size: 13px; color: #475569; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Consolidated Balance Sheet (Synthetic)</h1>
+    <table>
+      <caption>Balances as of December 31 (USD in thousands)</caption>
+      <thead>
+        <tr>
+          <th>Account Line</th>
+          <th>FY2023</th>
+          <th>FY2024</th>
+          <th>FY2025</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Assets</strong></td><td></td><td></td><td></td></tr>
+        <tr><td class="indent">Cash and cash equivalents<sup>1</sup></td><td>42,150</td><td>58,420</td><td>71,900</td></tr>
+        <tr><td class="indent">Accounts receivable, net</td><td>11,830</td><td>14,290</td><td>16,640</td></tr>
+        <tr class="subtotal"><td>Total current assets</td><td>53,980</td><td>72,710</td><td>88,540</td></tr>
+        <tr><td class="indent">Property and equipment, net<sup>2</sup></td><td>18,400</td><td>21,750</td><td>24,110</td></tr>
+        <tr class="subtotal"><td>Total assets</td><td>72,380</td><td>94,460</td><td>112,650</td></tr>
+        <tr><td><strong>Liabilities</strong></td><td></td><td></td><td></td></tr>
+        <tr><td class="indent">Deferred revenue</td><td>9,210</td><td>12,680</td><td>16,920</td></tr>
+        <tr><td class="indent">Long-term lease obligations</td><td>5,400</td><td>4,950</td><td>4,200</td></tr>
+        <tr class="subtotal"><td>Total liabilities</td><td>14,610</td><td>17,630</td><td>21,120</td></tr>
+      </tbody>
+    </table>
+    <ol class="notes">
+      <li>Includes $6.2 million of restricted treasury bills maturing within 90 days in FY2025.</li>
+      <li>Net of accumulated depreciation of $4,820 thousand (FY2025) and $3,910 thousand (FY2024).</li>
+    </ol>
+  </article>
+</body>
+</html>

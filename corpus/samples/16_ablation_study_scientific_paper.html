@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Ablation Study Table (Scientific Excerpt)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.5; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13.5px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: center; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { background: #f1f5f9; }
+    .katex-display { display: block; margin: 12px 0; text-align: center; background: #f8fafc; padding: 8px; }
+    .katex-html { display: none; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Section 4.2: Component Ablations</h1>
+    <p>Table 2 reports mean and standard deviation across 3 random seeds on synthetic table-to-speech validation benchmarks. Higher is better (&uarr;) for parity and clarity; lower is better (&darr;) for WER and latency.</p>
+    <table>
+      <caption>Ablation of context window, verifier reward, and quantization</caption>
+      <thead>
+        <tr>
+          <th rowspan="2">Variant</th>
+          <th colspan="2">Accuracy Metrics</th>
+          <th colspan="2">Speech &amp; Runtime</th>
+        </tr>
+        <tr>
+          <th>Numeric Parity % (&uarr;)</th>
+          <th>Judge Pass % (&uarr;)</th>
+          <th>WER % (&darr;)</th>
+          <th>p95 Latency ms (&darr;)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Naive DOM regex</td><td>61.4 &plusmn; 0.0</td><td>34.0 &plusmn; 0.0</td><td>14.8 &plusmn; 0.3</td><td>8</td></tr>
+        <tr><td>Base 0.8B (zero-shot)</td><td>78.2 &plusmn; 1.1</td><td>62.5 &plusmn; 1.4</td><td>9.1 &plusmn; 0.4</td><td>295</td></tr>
+        <tr><td>LoRA SFT only</td><td>93.6 &plusmn; 0.6</td><td>86.2 &plusmn; 0.9</td><td>5.4 &plusmn; 0.2</td><td>240</td></tr>
+        <tr><td><strong>LoRA SFT + Verifier GRPO (q4)</strong></td><td><strong>98.1 &plusmn; 0.3</strong></td><td><strong>92.8 &plusmn; 0.5</strong></td><td><strong>4.2 &plusmn; 0.2</strong></td><td><strong>184</strong></td></tr>
+      </tbody>
+    </table>
+    <p>The composite reward combines numeric parity and TTS hygiene penalties:</p>
+    <span class="katex-display">
+      <span class="katex">
+        <span class="katex-mathml">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+            <mrow><mi>R</mi><mo>=</mo><mn>0.55</mn><mspace width="0.2em"/><msub><mi>r</mi><mi>num</mi></msub><mo>+</mo><mn>0.30</mn><mspace width="0.2em"/><msub><mi>r</mi><mi>hyg</mi></msub><mo>+</mo><mn>0.15</mn><mspace width="0.2em"/><msub><mi>r</mi><mi>len</mi></msub></mrow>
+          </math>
+        </span>
+        <span class="katex-html" aria-hidden="true">R = 0.55 r_num + 0.30 r_hyg + 0.15 r_len</span>
+      </span>
+    </span>
+  </article>
+</body>
+</html>

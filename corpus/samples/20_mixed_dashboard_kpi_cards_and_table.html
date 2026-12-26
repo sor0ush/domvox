@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Synthetic Operational KPI &amp; Retention Briefing</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.5; }
+    .kpi-grid { display: flex; gap: 12px; margin: 16px 0; }
+    .kpi-card { flex: 1; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; }
+    .kpi-label { font-size: 12px; color: #475569; text-transform: uppercase; }
+    .kpi-value { font-size: 22px; font-weight: 700; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { background: #e2e8f0; }
+    .katex-display { display: block; margin: 12px 0; text-align: center; background: #f8fafc; padding: 8px; }
+    .katex-html { display: none; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Monthly Operational Briefing</h1>
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Annual Recurring Revenue</div>
+        <div class="kpi-value">$8.42M</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Net Dollar Retention</div>
+        <div class="kpi-value">114.6%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">API P99 Latency</div>
+        <div class="kpi-value">142 ms</div>
+      </div>
+    </div>
+    <p>Expansion revenue from existing cohorts offset logo churn for the sixth consecutive quarter. Retention percentages below represent active logos remaining relative to month zero (M0).</p>
+    <table>
+      <caption>Logo retention matrix by signup cohort (% remaining)</caption>
+      <thead>
+        <tr>
+          <th>Cohort</th>
+          <th>M0</th>
+          <th>M3</th>
+          <th>M6</th>
+          <th>M9</th>
+          <th>M12</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>2024 Q4</td><td>100%</td><td>94%</td><td>91%</td><td>88%</td><td>86%</td></tr>
+        <tr><td>2025 Q1</td><td>100%</td><td>95%</td><td>92%</td><td>90%</td><td>—</td></tr>
+        <tr><td>2025 Q2</td><td>100%</td><td>96%</td><td>93%</td><td>—</td><td>—</td></tr>
+        <tr><td>2025 Q3</td><td>100%</td><td>97%</td><td>—</td><td>—</td><td>—</td></tr>
+      </tbody>
+    </table>
+    <p>Steady-state monthly churn relates to implied lifetime (months) as:</p>
+    <span class="katex-display">
+      <span class="katex">
+        <span class="katex-mathml">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+            <mrow><mi>L</mi><mo>=</mo><mfrac><mn>1</mn><msub><mi>c</mi><mi>m</mi></msub></mfrac></mrow>
+          </math>
+        </span>
+        <span class="katex-html" aria-hidden="true">L = 1 / c_m</span>
+      </span>
+    </span>
+    <p>At a monthly logo churn rate of 1.2%, the implied average customer lifetime is 83.3 months.</p>
+  </article>
+</body>
+</html>

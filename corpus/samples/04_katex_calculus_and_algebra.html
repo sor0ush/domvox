@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Probability and Series Identities (KaTeX DOM)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 24px auto; padding: 0 16px; color: #1e293b; line-height: 1.6; }
+    .katex-display { display: block; margin: 14px 0; text-align: center; background: #f8fafc; padding: 10px; border-radius: 6px; }
+    .katex-mathml { font-size: 1.05em; }
+    .katex-html { display: none; }
+  </style>
+</head>
+<body>
+  <article>
+    <h1>Core Probability and Series Formulas</h1>
+    <p>Given observed evidence <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>B</mi></math></span><span class="katex-html" aria-hidden="true">B</span></span> with non-zero probability, Bayes' theorem updates our belief in hypothesis <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>A</mi></math></span><span class="katex-html" aria-hidden="true">A</span></span> as follows:</p>
+    <span class="katex-display">
+      <span class="katex">
+        <span class="katex-mathml">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+            <mrow>
+              <mi>P</mi><mo>(</mo><mi>A</mi><mo>|</mo><mi>B</mi><mo>)</mo>
+              <mo>=</mo>
+              <mfrac>
+                <mrow><mi>P</mi><mo>(</mo><mi>B</mi><mo>|</mo><mi>A</mi><mo>)</mo><mi>P</mi><mo>(</mo><mi>A</mi><mo>)</mo></mrow>
+                <mrow><mi>P</mi><mo>(</mo><mi>B</mi><mo>)</mo></mrow>
+              </mfrac>
+            </mrow>
+          </math>
+        </span>
+        <span class="katex-html" aria-hidden="true">P(A|B) = P(B|A)P(A) / P(B)</span>
+      </span>
+    </span>
+    <p>For a normal distribution with mean <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>&mu;</mi></math></span><span class="katex-html" aria-hidden="true">mu</span></span> and standard deviation <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>&sigma;</mi></math></span><span class="katex-html" aria-hidden="true">sigma</span></span>, the probability density function is:</p>
+    <span class="katex-display">
+      <span class="katex">
+        <span class="katex-mathml">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+            <mrow>
+              <mi>f</mi><mo>(</mo><mi>x</mi><mo>)</mo>
+              <mo>=</mo>
+              <mfrac>
+                <mn>1</mn>
+                <mrow><mi>&sigma;</mi><msqrt><mrow><mn>2</mn><mi>&pi;</mi></mrow></msqrt></mrow>
+              </mfrac>
+              <msup>
+                <mi>e</mi>
+                <mrow>
+                  <mo>-</mo><mfrac><mn>1</mn><mn>2</mn></mfrac>
+                  <msup>
+                    <mrow><mo>(</mo><mfrac><mrow><mi>x</mi><mo>-</mo><mi>&mu;</mi></mrow><mi>&sigma;</mi></mfrac><mo>)</mo></mrow>
+                    <mn>2</mn>
+                  </msup>
+                </mrow>
+              </msup>
+            </mrow>
+          </math>
+        </span>
+        <span class="katex-html" aria-hidden="true">f(x) = (1/(sigma*sqrt(2*pi))) * exp(-0.5*((x-mu)/sigma)^2)</span>
+      </span>
+    </span>
+    <p>When <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>|</mo><mi>r</mi><mo>|</mo><mo>&lt;</mo><mn>1</mn></mrow></math></span><span class="katex-html" aria-hidden="true">|r| &lt; 1</span></span>, the infinite geometric series converges cleanly:</p>
+    <span class="katex-display">
+      <span class="katex">
+        <span class="katex-mathml">
+          <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+            <mrow>
+              <munderover><mo>&sum;</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mi>&infin;</mi></munderover>
+              <mi>a</mi><msup><mi>r</mi><mi>k</mi></msup>
+              <mo>=</mo>
+              <mfrac><mi>a</mi><mrow><mn>1</mn><mo>-</mo><mi>r</mi></mrow></mfrac>
+            </mrow>
+          </math>
+        </span>
+        <span class="katex-html" aria-hidden="true">sum_{k=0}^{inf} a r^k = a / (1 - r)</span>
+      </span>
+    </span>
+  </article>
+</body>
+</html>

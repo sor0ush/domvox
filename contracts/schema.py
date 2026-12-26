@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 BlockKind = Literal["prose", "table", "math", "heading", "list", "code", "caption"]
+ReadingMode = Literal["detailed", "summary"]
 LabelSource = Literal[
     "manual_html_curated",
     "teacher_agent",
@@ -22,22 +23,19 @@ LabelSource = Literal[
     "baseline_naive",
 ]
 ReviewVerdict = Literal["approve", "reject", "edit"]
+QualityFlag = Literal["pass", "fail"]
 FailureTag = Literal[
-    "wrong_number",
-    "missing_unit",
-    "misaligned_cell",
-    "markdown_or_html_leak",
-    "filler_phrase",
-    "too_long",
-    "unnatural_prosody",
-    "math_misread",
-    "truncated",
-    "other",
+    "dropped_number",
+    "robotic_repetition",
+    "hallucinated_fact",
+    "bad_prosody",
+    "raw_syntax",
+    "tts_mispronunciation",
 ]
 DatasetSplit = Literal["train", "val", "test"]
 ModelBackend = Literal[
     "naive_js",
-    "base_qwen3_0.6b",
+    "base_qwen3.5_0.8b",
     "finetuned_onnx",
     "teacher_frontier",
 ]
@@ -78,15 +76,25 @@ class LineageFields(StrictModel):
         return _validate_provider_base_url(value)
 
 
-class DomSegment(StrictModel):
+class SurroundingContext(StrictModel):
+    document_title: str | None = None
+    heading_path: list[str] = Field(default_factory=list)
+    preceding_text: str | None = None
+    following_text: str | None = None
+    caption: str | None = None
+
+
+class SegmentBlock(StrictModel):
     segment_id: str = Field(min_length=1)
     doc_id: str = Field(min_length=1)
     order_index: int = Field(ge=0)
     kind: BlockKind
     raw_html: str = Field(min_length=1)
     plain_text: str = Field(min_length=1)
-    context_heading: str | None = None
+    surrounding_context: SurroundingContext = Field(default_factory=SurroundingContext)
+    reading_mode: ReadingMode = "detailed"
     char_count: int = Field(ge=0)
+    row_count: int | None = Field(default=None, ge=0)
 
 
 class VerifierCheckResult(StrictModel):
@@ -96,7 +104,7 @@ class VerifierCheckResult(StrictModel):
     details: str = ""
 
 
-class DeterministicVerification(StrictModel):
+class DeterministicChecks(StrictModel):
     all_passed: bool
     numeric_parity: float = Field(ge=0.0, le=1.0)
     tts_hygiene: float = Field(ge=0.0, le=1.0)
@@ -104,52 +112,75 @@ class DeterministicVerification(StrictModel):
     checks: list[VerifierCheckResult] = Field(default_factory=list)
 
 
-class SpokenRewriteTrace(StrictModel):
-    segment: DomSegment
-    spoken_text: str = Field(min_length=1)
+class HumanReview(StrictModel):
+    review_id: str = Field(min_length=1)
+    trace_id: str = Field(min_length=1)
+    doc_id: str = Field(min_length=1)
+    segment_id: str = Field(min_length=1)
+    verdict: ReviewVerdict
+    script_listenability: QualityFlag
+    voice_delivery: QualityFlag
+    edited_spoken_text: str | None = None
+    failure_tags: list[FailureTag] = Field(default_factory=list)
+    notes: str = ""
+    tts_engine: str = "supertonic-3-onnx"
+    listened_duration_ms: float | None = Field(default=None, ge=0.0)
+    recorded_at_iso: str = Field(min_length=1)
+    mlflow_logged: bool = False
     lineage: LineageFields
-    verification: DeterministicVerification | None = None
+
+    @model_validator(mode="after")
+    def validate_review_integrity(self) -> "HumanReview":
+        if self.verdict == "edit" and not (
+            self.edited_spoken_text and self.edited_spoken_text.strip()
+        ):
+            raise ValueError("edited_spoken_text must be non-empty when verdict is 'edit'.")
+        if self.trace_id != self.lineage.trace_id:
+            raise ValueError("HumanReview.trace_id must match lineage.trace_id.")
+        return self
+
+
+class JudgeReview(StrictModel):
+    trace_id: str = Field(min_length=1)
+    scorer_name: str = Field(min_length=1)
+    passed: bool
+    score: float | None = Field(default=None, ge=0.0, le=1.0)
+    rationale: str = Field(min_length=1)
+    failure_tags: list[FailureTag] = Field(default_factory=list)
+    judge_model: str = Field(min_length=1)
+    judge_input_tokens: int | None = Field(default=None, ge=0)
+    judge_output_tokens: int | None = Field(default=None, ge=0)
+    aligned_version: str | None = None
+    lineage: LineageFields
+
+    @model_validator(mode="after")
+    def validate_trace_id_match(self) -> "JudgeReview":
+        if self.trace_id != self.lineage.trace_id:
+            raise ValueError("JudgeReview.trace_id must match lineage.trace_id.")
+        return self
+
+
+class AgentTrace(StrictModel):
+    segment: SegmentBlock
+    spoken_text: str = Field(min_length=1)
+    reading_mode: ReadingMode = "detailed"
+    lineage: LineageFields
+    deterministic_checks: DeterministicChecks | None = None
+    judge_review: JudgeReview | None = None
+    human_review: HumanReview | None = None
     latency_ms: float | None = Field(default=None, ge=0.0)
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
     estimated_cost_usd: float | None = Field(default=None, ge=0.0)
     created_at_iso: str = Field(min_length=1)
 
-
-class HumanReviewSubmission(StrictModel):
-    trace_id: str = Field(min_length=1)
-    doc_id: str = Field(min_length=1)
-    segment_id: str = Field(min_length=1)
-    verdict: ReviewVerdict
-    edited_spoken_text: str | None = None
-    failure_tags: list[FailureTag] = Field(default_factory=list)
-    notes: str = ""
-    tts_engine: str = "supertonic-tts-2-onnx"
-    listened_duration_ms: float | None = Field(default=None, ge=0.0)
-    lineage: LineageFields
-
     @model_validator(mode="after")
-    def require_edited_text_for_edit(self) -> "HumanReviewSubmission":
-        if self.verdict == "edit" and not (self.edited_spoken_text and self.edited_spoken_text.strip()):
-            raise ValueError("edited_spoken_text must be non-empty when verdict is 'edit'.")
+    def validate_attached_review_trace_ids(self) -> "AgentTrace":
+        if self.judge_review is not None and self.judge_review.trace_id != self.lineage.trace_id:
+            raise ValueError("AgentTrace.judge_review.trace_id must match lineage.trace_id.")
+        if self.human_review is not None and self.human_review.trace_id != self.lineage.trace_id:
+            raise ValueError("AgentTrace.human_review.trace_id must match lineage.trace_id.")
         return self
-
-
-class HumanReviewRecord(HumanReviewSubmission):
-    review_id: str = Field(min_length=1)
-    recorded_at_iso: str = Field(min_length=1)
-    mlflow_logged: bool = False
-
-
-class JudgeAssessment(StrictModel):
-    trace_id: str = Field(min_length=1)
-    scorer_name: str = Field(min_length=1)
-    passed: bool
-    score: float | None = Field(default=None, ge=0.0, le=1.0)
-    rationale: str = Field(min_length=1)
-    judge_model: str = Field(min_length=1)
-    judge_input_tokens: int | None = Field(default=None, ge=0)
-    judge_output_tokens: int | None = Field(default=None, ge=0)
 
 
 class DatasetExportRow(StrictModel):
@@ -160,13 +191,16 @@ class DatasetExportRow(StrictModel):
     doc_id: str = Field(min_length=1)
     segment_id: str = Field(min_length=1)
     block_kind: BlockKind
-    context_heading: str | None = None
+    reading_mode: ReadingMode = "detailed"
+    surrounding_context: SurroundingContext = Field(default_factory=SurroundingContext)
     raw_html: str = Field(min_length=1)
     plain_text: str = Field(min_length=1)
     chosen_spoken_text: str = Field(min_length=1)
     rejected_spoken_text: str | None = None
+    script_listenability: QualityFlag | None = None
+    voice_delivery: QualityFlag | None = None
     failure_tags: list[FailureTag] = Field(default_factory=list)
-    verification: DeterministicVerification
+    deterministic_checks: DeterministicChecks
     judge_passed: bool | None = None
     judge_rationale: str | None = None
     corpus_version: str = Field(min_length=1)
