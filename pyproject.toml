@@ -1,0 +1,25 @@
+[project]
+name = "domvox"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "datasets>=5.2.0",
+    "fastapi>=0.168.5",
+    "huggingface-hub>=2.8.0",
+    "mlflow>=3.19",
+    "modal>=1.7.1",
+    "openai>=3.76.1",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.5",
+    "trackio>=0.47.1",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+domvox = "domvox:main"
+
+[build-system]
+requires = ["uv_build>=0.12.4,<0.13.0"]
+build-backend = "uv_build"

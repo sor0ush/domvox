@@ -1,0 +1,22 @@
+default_install_hook_types: [pre-commit, commit-msg]
+
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks-staged
+        name: gitleaks (staged secrets)
+        entry: gitleaks protect --staged --redact --no-banner
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: pii-guard
+        name: pii-guard (paths, usernames, ls -la, emails, author)
+        entry: python3 scripts/pii_guard.py --files
+        language: system
+        stages: [pre-commit]
+      - id: pii-guard-commit-msg
+        name: pii-guard (commit message)
+        entry: python3 scripts/pii_guard.py --commit-msg
+        language: system
+        stages: [commit-msg]

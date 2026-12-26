@@ -1,0 +1,39 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Environments & secrets
+.env
+.venv/
+__pycache__/
+node_modules/
+apps/workbench/dist/
+
+# Local MLflow & generated artifacts
+mlruns.db
+mlruns.db-journal
+mlartifacts/
+artifacts/audio/
+artifacts/*.jsonl
+*.onnx
+*.wav
+
+tmp/
+
+# Additional secret / PII / log / SQLite WAL hygiene
+.env.*
+!.env.example
+.pii-blocklist.local
+*.log
+*.out
+*.xlsx
+*.xls
+mlruns.db-wal
+mlruns.db-shm
