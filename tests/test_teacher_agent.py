@@ -10,12 +10,14 @@ from packages.eval_pipeline.html_parser import parse_html_segments
 from packages.eval_pipeline.mlflow_tracking import configure_mlflow
 from packages.eval_pipeline.privacy import assert_file_is_pii_safe
 from packages.eval_pipeline.teacher_agent import (
+    MAX_BATCH_SIZE,
     PROMPT_ALIAS,
     PROMPT_NAME,
     _clean_llm_output,
     build_spoken_clarity_judge,
     ensure_table_to_speech_prompt,
     run_batch_generation,
+    run_smoke_test,
     run_teacher_agent,
     save_agent_traces_jsonl,
     select_batch_segments,
@@ -187,7 +189,7 @@ def test_select_batch_segments_and_resumable_batch_generation(tmp_path: Path) ->
     assert len(primary_only) == 30
 
     with pytest.raises(ValueError, match="Budget guard"):
-        select_batch_segments(SAMPLES_DIR, max_samples=101)
+        select_batch_segments(SAMPLES_DIR, max_samples=MAX_BATCH_SIZE + 1)
 
     tracking_uri = f"sqlite:///{(tmp_path / 'mlruns.db').as_posix()}"
     artifacts_dir = tmp_path / "artifacts"
@@ -230,3 +232,56 @@ def test_select_batch_segments_and_resumable_batch_generation(tmp_path: Path) ->
     # First 2 segments were skipped; only the 3rd segment invoked the client (at most 2 calls with repair).
     assert 1 <= len(fake_resume.completions.calls) <= 2
     assert_file_is_pii_safe(artifacts_dir / "traces.jsonl")
+
+
+def test_batch_workers_and_smoke_default_output_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tracking_uri = f"sqlite:///{(tmp_path / 'mlruns.db').as_posix()}"
+    custom_out = tmp_path / "custom" / "batch.jsonl"
+    fake_parallel = _FakeOpenAIClient(
+        [
+            _clean_saas_spoken(),
+            "Clean reply two.",
+            "Clean reply two repaired.",
+            "Clean reply three.",
+            "Clean reply three repaired.",
+        ]
+    )
+    traces, errors = run_batch_generation(
+        max_samples=2,
+        samples_dir=SAMPLES_DIR,
+        output_path=custom_out,
+        workers=2,
+        checkpoint_every=1,
+        tracking_uri=tracking_uri,
+        experiment_name="test-batch-workers",
+        client_override=(fake_parallel, "fake-teacher"),
+        provider_base_url_override="https://api.example-provider.com/v1",
+    )
+    assert errors == []
+    assert len(traces) == 2
+    assert custom_out.is_file()
+    assert_file_is_pii_safe(custom_out)
+
+    # Verify run_smoke_test writes to smoke_traces.jsonl and does not touch traces.jsonl.
+    artifacts_dir = tmp_path / "smoke_artifacts"
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    sentinel = artifacts_dir / "traces.jsonl"
+    sentinel.write_text("SENTINEL\n", encoding="utf-8")
+
+    fake_smoke = _FakeOpenAIClient([_clean_saas_spoken(), _clean_saas_spoken()])
+    import packages.eval_pipeline.teacher_agent as ta
+
+    monkeypatch.setattr(ta, "load_project_env", lambda: None)
+    monkeypatch.setattr(ta, "get_teacher_client", lambda: (fake_smoke, "fake-teacher"))
+    monkeypatch.setattr(ta, "get_teacher_base_url", lambda: "https://api.example-provider.com/v1")
+
+    run_smoke_test(
+        max_samples=1,
+        run_judge_on_first=False,
+        samples_dir=SAMPLES_DIR,
+        artifacts_dir=artifacts_dir,
+        tracking_uri=tracking_uri,
+        experiment_name="test-smoke-safe",
+    )
+    assert sentinel.read_text(encoding="utf-8") == "SENTINEL\n"
+    assert (artifacts_dir / "smoke_traces.jsonl").is_file()

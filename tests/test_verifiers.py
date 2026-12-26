@@ -260,3 +260,82 @@ def test_mlflow3_scorers_direct_and_evaluate(tmp_path: Path) -> None:
     assert eval_result.metrics["numeric_parity/mean"] == 1.0
     assert eval_result.metrics["tts_hygiene/mean"] == 1.0
     assert eval_result.metrics["length_budget/mean"] == 1.0
+
+
+def test_small_summary_mode_uses_summary_parity() -> None:
+    html = (
+        "<table>"
+        "<caption>Quarterly latency (ms)</caption>"
+        "<tr><th>Region</th><th>Median</th><th>Upper</th><th>Peak</th></tr>"
+        "<tr><td>US</td><td>12</td><td>28</td><td>45</td></tr>"
+        "<tr><td>EU</td><td>15</td><td>34</td><td>52</td></tr>"
+        "<tr><td>AP</td><td>21</td><td>49</td><td>78</td></tr>"
+        "</table>"
+    )
+    spoken = (
+        "Here we have a regional latency summary in milliseconds across three regions. "
+        "Median latency starts at 12 milliseconds in the US, rises to 15 in Europe, and "
+        "peak latency reaches 78 milliseconds in Asia Pacific."
+    )
+    res = score_numeric_parity(html, spoken, reading_mode="summary", row_count=3)
+    assert res.passed, res.details
+
+
+def test_word_ordinals_and_second_unit_disambiguation() -> None:
+    from packages.eval_pipeline.verifiers import _extract_spoken_numbers
+    from decimal import Decimal
+
+    nums_date = _extract_spoken_numbers("Balances as of December thirty-first, twenty twenty-three.")
+    assert Decimal("31") in nums_date
+    assert Decimal("30") not in nums_date
+    assert Decimal("2023") in nums_date
+
+    nums_unit = _extract_spoken_numbers("Throughput is 290 tokens per second.")
+    assert Decimal("290") in nums_unit
+    assert Decimal("2") not in nums_unit
+
+
+def test_spoken_clock_times_do_not_mis_sum() -> None:
+    from packages.eval_pipeline.verifiers import _extract_spoken_numbers
+    from decimal import Decimal
+
+    nums = _extract_spoken_numbers(
+        "Trains run between eight thirty and nine ten, with express departures at six fifteen and six forty-five."
+    )
+    for expected in ("6", "8", "9", "10", "15", "30", "45"):
+        assert Decimal(expected) in nums, f"Missing {expected} in {nums}"
+    for bad in ("19", "21", "38", "51"):
+        assert Decimal(bad) not in nums, f"Unexpected mis-sum {bad} in {nums}"
+
+    html = (
+        "<table>"
+        "<caption>Weekday departures and duration (min)</caption>"
+        "<tr><th>Train</th><th>Central</th><th>Airport</th><th>Duration (min)</th></tr>"
+        "<tr><td>BL-102</td><td>06:15</td><td>06:42</td><td>27</td></tr>"
+        "<tr><td>BL-104</td><td>06:45</td><td>07:18</td><td>33</td></tr>"
+        "<tr><td>BL-202</td><td>08:30</td><td>09:10</td><td>40</td></tr>"
+        "</table>"
+    )
+    spoken = (
+        "Here is the Blue Line weekday schedule in minutes. Express trains depart at six fifteen "
+        "and six forty-five, taking twenty-seven and thirty-three minutes. An off-peak run leaves "
+        "at eight thirty and arrives at nine ten."
+    )
+    res = score_numeric_parity(html, spoken, reading_mode="summary", row_count=3)
+    assert res.passed, res.details
+
+
+def test_summary_length_budget_allows_145_words_and_rejects_260() -> None:
+    medium_html = (
+        "<table><tr><th>Drug</th><th>Weight</th><th>Dose (mg)</th></tr>"
+        + "".join(
+            f"<tr><td>Compound {i}</td><td>10-20 kg</td><td>{i * 5}.0</td></tr>"
+            for i in range(1, 6)
+        )
+        + "</table>"
+    )
+    ok_145 = " ".join(["word"] * 145)
+    assert score_length_budget(medium_html, ok_145, reading_mode="summary", kind="table").passed
+
+    bad_260 = " ".join(["word"] * 260)
+    assert not score_length_budget(medium_html, bad_260, reading_mode="summary", kind="table").passed

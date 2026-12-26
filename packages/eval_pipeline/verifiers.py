@@ -199,6 +199,35 @@ _WORD_SCALES: dict[str, int] = {
     "million": 1_000_000,
     "billion": 1_000_000_000,
 }
+_WORD_ORDINALS: dict[str, int] = {
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "sixth": 6,
+    "seventh": 7,
+    "eighth": 8,
+    "ninth": 9,
+    "tenth": 10,
+    "eleventh": 11,
+    "twelfth": 12,
+    "thirteenth": 13,
+    "fourteenth": 14,
+    "fifteenth": 15,
+    "sixteenth": 16,
+    "seventeenth": 17,
+    "eighteenth": 18,
+    "nineteenth": 19,
+    "twentieth": 20,
+    "thirtieth": 30,
+    "fortieth": 40,
+    "fiftieth": 50,
+    "sixtieth": 60,
+    "seventieth": 70,
+    "eightieth": 80,
+    "ninetieth": 90,
+}
 _SCALE_SUFFIXES: dict[str, Decimal] = {
     "k": Decimal("1000"),
     "thousand": Decimal("1000"),
@@ -216,7 +245,11 @@ _SOURCE_SCALE_SPECS: tuple[tuple[Decimal, re.Pattern[str]], ...] = (
     (Decimal("1000000000"), re.compile(r"\(\s*[bB]\s*\)|\bbillions?\b", re.IGNORECASE)),
 )
 _NUMBER_WORD_TOKENS = (
-    set(_WORD_ONES) | set(_WORD_TENS) | set(_WORD_SCALES) | {"hundred", "and", "point"}
+    set(_WORD_ONES)
+    | set(_WORD_TENS)
+    | set(_WORD_SCALES)
+    | set(_WORD_ORDINALS)
+    | {"hundred", "and", "point"}
 )
 
 _HYGIENE_CHECKS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -325,12 +358,19 @@ def extract_numeric_and_unit_inventory(raw_html: str) -> dict[str, Any]:
 
 
 def _parse_word_numbers(text: str) -> set[Decimal]:
-    """Parse English number words (including compounds, decimals via 'point', and cents)."""
+    """Parse English number words (including compounds, ordinals, decimals via 'point', and cents)."""
     values: set[Decimal] = set()
     normalized = _HYPHEN_NUMBER_RE.sub(
         lambda m: (
             f"{m.group(1)} {m.group(2)}"
-            if m.group(1).lower() in _WORD_TENS and m.group(2).lower() in _WORD_ONES
+            if m.group(1).lower() in _WORD_TENS
+            and (
+                m.group(2).lower() in _WORD_ONES
+                or (
+                    m.group(2).lower() in _WORD_ORDINALS
+                    and _WORD_ORDINALS[m.group(2).lower()] < 10
+                )
+            )
             else m.group(0)
         ),
         text.lower(),
@@ -351,6 +391,16 @@ def _parse_word_numbers(text: str) -> set[Decimal]:
     idx = 0
     while idx < len(tokens):
         tok = tokens[idx]
+        if tok in _WORD_ORDINALS:
+            if tok == "second" and idx > 0 and tokens[idx - 1] in {"per", "a", "every", "each"}:
+                idx += 1
+                continue
+            current = Decimal(_WORD_ORDINALS[tok])
+            next_tok = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+            flush(Decimal(0), current, None, next_tok)
+            idx += 1
+            continue
+
         if tok in _WORD_ONES or tok in _WORD_TENS or tok == "hundred":
             total = Decimal(0)
             current = Decimal(0)
@@ -370,18 +420,49 @@ def _parse_word_numbers(text: str) -> set[Decimal]:
                         continue
                     break
 
+                if t in _WORD_ORDINALS:
+                    val = _WORD_ORDINALS[t]
+                    if (
+                        (current % 10 == 0 and current >= 20 and val < 10)
+                        or (current > 0 and current % 100 == 0)
+                        or (total > 0 and current == 0)
+                    ):
+                        current += val
+                        j += 1
+                    break
                 if t in _WORD_ONES:
                     val = _WORD_ONES[t]
                     if t == "oh":
                         break
-                    current += val
-                    saw_number = True
+                    if (
+                        not saw_number
+                        or (total > 0 and current == 0)
+                        or (current > 0 and current % 100 == 0)
+                        or (1 <= val <= 9 and current % 100 >= 20 and current % 10 == 0)
+                    ):
+                        current += val
+                        saw_number = True
+                    else:
+                        break
                 elif t in _WORD_TENS:
-                    current += _WORD_TENS[t]
-                    saw_number = True
+                    if (
+                        not saw_number
+                        or (total > 0 and current == 0)
+                        or (current > 0 and current % 100 == 0)
+                    ):
+                        current += _WORD_TENS[t]
+                        saw_number = True
+                    elif total == 0 and current in {Decimal(19), Decimal(20)}:
+                        current = current * Decimal(100) + Decimal(_WORD_TENS[t])
+                        saw_number = True
+                    else:
+                        break
                 elif t == "hundred":
-                    current = (current if current > 0 else Decimal(1)) * Decimal(100)
-                    saw_number = True
+                    if current < 100:
+                        current = (current if current > 0 else Decimal(1)) * Decimal(100)
+                        saw_number = True
+                    else:
+                        break
                 elif t in _WORD_SCALES:
                     total += (current if current > 0 else Decimal(1)) * Decimal(_WORD_SCALES[t])
                     current = Decimal(0)
@@ -536,11 +617,7 @@ def score_numeric_parity(
         unit for unit in source_units if not _UNIT_SPECS_BY_NAME[unit].search(spoken_text)
     ]
 
-    is_large_summary = reading_mode == "summary" and (
-        (row_count or 0) >= 10 or len(source_nums) > 25
-    )
-
-    if is_large_summary:
+    if reading_mode == "summary":
         struct = inspect_html_structure(raw_html, kind="table", reading_mode=reading_mode, row_count=row_count)
         allowed_meta: set[Decimal] = set()
         if struct.get("row_count") is not None:
@@ -559,7 +636,9 @@ def score_numeric_parity(
                 fy_short_years=inventory["fy_short_years"],
             )
         ]
-        min_anchors = min(4, len(source_nums))
+        min_anchors = (
+            min(4, len(source_nums)) if len(source_nums) >= 12 else min(3, len(source_nums))
+        )
         anchor_ratio = (
             min(1.0, len(grounded_source) / min_anchors) if min_anchors > 0 else 1.0
         )
@@ -690,13 +769,13 @@ def score_length_budget(
 
     if reading_mode == "summary":
         min_words = max(12, min(30, max(1, src_words // 2)))
-        max_words = min(180, max(90, int(src_words * 0.85) + 25))
+        max_words = min(200, max(160, int(src_words * 0.9) + 40))
     elif kind == "math":
         min_words = max(5, int(src_words * 0.8))
         max_words = max(120, int(src_words * 6.0) + 40)
     elif kind == "table":
         min_words = max(3, src_words) if src_words <= 6 else max(3, min(src_words, int(src_words * 0.5)))
-        max_words = min(1200, max(120, int(src_words * 3.8) + 60))
+        max_words = min(1200, max(180, int(src_words * 4.2) + 75))
     elif kind in {"heading", "caption"}:
         min_words = max(2, int(src_words * 0.6))
         max_words = max(40, int(src_words * 2.5) + 15)

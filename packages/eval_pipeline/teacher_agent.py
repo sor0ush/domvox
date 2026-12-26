@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterable
 from datetime import datetime, timezone
@@ -54,7 +56,7 @@ from packages.eval_pipeline.verifiers import (
 PROMPT_NAME = "table-to-speech"
 PROMPT_ALIAS = "production"  # MLflow 3.19 reserves alias names like "v1".
 MAX_SMOKE_BATCH = 5
-MAX_BATCH_SIZE = 100
+MAX_BATCH_SIZE = 650
 LARGE_TABLE_ROW_THRESHOLD = 15
 DEFAULT_TEACHER_MAX_TOKENS = 4096
 
@@ -62,8 +64,8 @@ TABLE_TO_SPEECH_TEMPLATE = """You are a clear, natural voice narrator converting
 
 Rules (follow every rule strictly):
 - Output ONLY the spoken prose to read aloud. Zero markdown, zero bullet lists, zero headings, zero backticks, zero pipe characters, zero LaTeX backslashes, zero raw HTML tags or entities, zero arrows or checkmarks, and zero chatbot chatter or meta-labels (never say "Sure", "Here is the spoken version", "Summary:", or "Spoken version:").
-- Orient the eyes-free listener smoothly in the flow of the article using the surrounding context (document title, section heading, caption, or preceding sentence). Use natural spoken transitions such as "Here we have a table comparing...", "Next is a pricing table...", or "Here is the formula for..." instead of stiff screen captions like "This table shows..." or jumping cold into raw symbols.
-- For tables: bind every value cleanly to its column header, row label, colspan/rowspan group, and unit/currency (dollars, USD in millions, euros, percent, milliseconds, basis points, gigabytes, tokens per second, per month). Group naturally by entity or row so a listener without a screen can follow easily without robotic "For X: ... For Y: ..." colon repetition.
+- Orient the eyes-free listener smoothly in the flow of the article using the surrounding context (document title, section heading, caption, or preceding sentence). Use natural spoken transitions such as "Here we have a table comparing...", "Next is a pricing table...", or "Here is the formula for..." instead of stiff screen captions like "This table shows...", "This table lists...", "This table summarizes...", or "This is a table of...", or jumping cold into raw symbols.
+- For tables: bind every value cleanly to its column header, row label, colspan/rowspan group, and unit/currency (dollars, USD in millions, euros, percent, milliseconds, basis points, gigabytes, tokens per second, per month). Group naturally by entity or row so a listener without a screen can follow easily without robotic "For X: ... For Y: ..." colon repetition. Stay strictly faithful to labels in the table and surrounding context—never invent outside category labels or classifications not supported by the source (for example, do not group a vitamin under minerals).
 - For math formulas: open with a brief spoken signpost naming what the formula represents when context provides it, then read the equation ONCE in clean spoken English (for example "one over sigma", "one half", "squared", "square root of", "the quantity x minus mu over sigma"). Never drop a numerator like "one", never say "open parenthesis" or "close parenthesis", and never repeat the same equation twice with "In other words...".
 - Ignore hidden .katex-html fallback nodes and footnote superscript markers when reading math or tables.
 - For detailed reading mode (reading_mode="detailed"): preserve EVERY numeric value, unit, currency, and percentage from the source accurately.
@@ -80,9 +82,24 @@ Source HTML:
 """
 
 SPOKEN_CLARITY_GUIDELINES = [
-    "The output must sound like a natural hands-free voice narrator seamlessly reading a section inside an article, orienting the listener cleanly (such as 'Here we have a table...' or 'Here is the formula...') rather than using stiff screen captions ('This table shows...'), raw cell dumps, or robotic 'For X: ...' repetition.",
-    "Units, currencies, percentages, and table/caption header meanings must be accurately bound to their row or entity values without inventing or dropping data numbers (including leading 'one' in math fractions; silent HTML superscript footnote markers such as <sup>1</sup> should be omitted from spoken output), and math formulas must be read once cleanly without 'open/close parenthesis' syntax.",
-    "The output must contain no markdown syntax, no LaTeX backslashes, no raw HTML tags or entities, no unpronounced symbols/checkmarks, and no chatbot meta-chatter or labels.",
+    (
+        "The output must sound like a natural hands-free voice narrator seamlessly reading a section inside an article. "
+        "When `surrounding_context.preceding_text` already introduces the equation or table (for example ending with 'is:' or 'is given by:'), "
+        "continuing directly into the spoken formula or table without repeating a redundant lead-in is natural and acceptable; "
+        "otherwise orient the listener smoothly (such as 'Here we have a table...' or 'Next up is...') rather than using stiff screen captions "
+        "('This table shows...'), raw cell-by-cell dumps, or robotic 'For X: ...' repetition."
+    ),
+    (
+        "Units, currencies, percentages, and table/caption header meanings must be accurately bound to their row or entity values without inventing ungrounded facts. "
+        "Context details present in `surrounding_context` (such as `document_title`, `heading_path`, `caption`, or `preceding_text`, e.g., serving size or probe description) are valid grounding, NOT hallucinations, "
+        "and silent HTML superscript footnote markers such as `<sup>1</sup>` should be omitted. "
+        "When `reading_mode` is 'detailed', preserve all source data numbers (including leading 'one' in math fractions) and read math formulas once cleanly without 'open/close parenthesis' syntax. "
+        "When `reading_mode` is 'summary', a concise high-level overview naming the units/currencies and grounded key figures or ranges is expected—omitting intermediate table cells is intentional and must NOT be penalized."
+    ),
+    (
+        "The output must contain no markdown syntax, no LaTeX backslashes or delimiters, no raw HTML tags or entities, "
+        "no unpronounced symbols/checkmarks, and no chatbot meta-chatter or meta-labels."
+    ),
 ]
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -426,6 +443,7 @@ def run_judge_smoke_test(
                 "kind": trace.segment.kind,
                 "reading_mode": trace.reading_mode,
                 "row_count": trace.segment.row_count,
+                "surrounding_context": trace.segment.surrounding_context.model_dump(),
                 "raw_html": trace.segment.raw_html,
             },
             "outputs": trace.spoken_text,
@@ -574,18 +592,22 @@ def run_batch_generation(
     resume: bool = False,
     samples_dir: Path | None = None,
     artifacts_dir: Path | None = None,
+    output_path: Path | None = None,
+    workers: int = 1,
+    checkpoint_every: int | None = None,
     tracking_uri: str | None = None,
     experiment_name: str = DEFAULT_EXPERIMENT_NAME,
     max_tokens: int = DEFAULT_TEACHER_MAX_TOKENS,
     client_override: tuple[Any, str] | None = None,
     provider_base_url_override: str | None = None,
 ) -> tuple[list[AgentTrace], list[dict[str, str]]]:
-    """Run sequential, resumable, checkpointed Teacher Agent batch generation."""
+    """Run resumable, checkpointed Teacher Agent batch generation."""
     if max_samples < 1 or max_samples > MAX_BATCH_SIZE:
         raise ValueError(
             f"Budget guard: batch max_samples must be 1..{MAX_BATCH_SIZE} (got {max_samples})."
         )
 
+    resolved_workers = max(1, min(4, workers))
     if client_override is None:
         load_project_env()
     configure_mlflow(tracking_uri=tracking_uri, experiment_name=experiment_name)
@@ -593,7 +615,7 @@ def run_batch_generation(
 
     resolved_samples = samples_dir or (REPO_ROOT / "corpus" / "samples")
     resolved_artifacts = artifacts_dir or (REPO_ROOT / "artifacts")
-    output_path = resolved_artifacts / "traces.jsonl"
+    resolved_output = output_path or (resolved_artifacts / "traces.jsonl")
     segments = select_batch_segments(
         resolved_samples,
         max_samples=max_samples,
@@ -601,14 +623,20 @@ def run_batch_generation(
     )
     corpus_version = get_corpus_version()
 
-    traces: list[AgentTrace] = _load_existing_traces(output_path) if resume else []
+    traces: list[AgentTrace] = _load_existing_traces(resolved_output) if resume else []
     completed_keys = {
         (t.segment.doc_id, t.segment.segment_id, t.reading_mode, t.lineage.prompt_uri)
         for t in traces
     }
     errors: list[dict[str, str]] = []
     total = len(segments)
+    resolved_ckpt = (
+        checkpoint_every
+        if checkpoint_every is not None and checkpoint_every >= 1
+        else (1 if total <= 10 else 10)
+    )
 
+    pending: list[tuple[int, SegmentBlock, tuple[str, str, str, str]]] = []
     for idx, segment in enumerate(segments, start=1):
         key = (segment.doc_id, segment.segment_id, segment.reading_mode, prompt_version.uri)
         if key in completed_keys:
@@ -618,10 +646,18 @@ def run_batch_generation(
                 flush=True,
             )
             continue
+        pending.append((idx, segment, key))
 
+    lock = threading.Lock()
+    new_count = 0
+    last_saved_count = 0
+    backoff_delays = (2.0, 5.0)
+
+    def _process_one(idx: int, segment: SegmentBlock, key: tuple[str, str, str, str]) -> None:
+        nonlocal new_count, last_saved_count
         last_exc: Exception | None = None
         trace: AgentTrace | None = None
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 trace = run_teacher_agent(
                     segment,
@@ -634,42 +670,62 @@ def run_batch_generation(
                 break
             except Exception as exc:
                 last_exc = exc
-                if attempt == 0 and client_override is None:
-                    time.sleep(2.0)
+                if attempt < 2 and client_override is None:
+                    time.sleep(backoff_delays[attempt])
 
         if trace is None:
             err_msg = str(last_exc) if last_exc is not None else "unknown error"
-            errors.append(
-                {
-                    "doc_id": segment.doc_id,
-                    "segment_id": segment.segment_id,
-                    "reading_mode": segment.reading_mode,
-                    "error": err_msg,
-                }
-            )
+            with lock:
+                errors.append(
+                    {
+                        "doc_id": segment.doc_id,
+                        "segment_id": segment.segment_id,
+                        "reading_mode": segment.reading_mode,
+                        "error": err_msg,
+                    }
+                )
+                print(
+                    f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} ERROR: {err_msg}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            return
+
+        with lock:
+            traces.append(trace)
+            completed_keys.add(key)
+            new_count += 1
+            if new_count - last_saved_count >= resolved_ckpt:
+                save_agent_traces_jsonl(traces, resolved_output)
+                last_saved_count = new_count
+            checks = trace.deterministic_checks
+            all_passed = checks.all_passed if checks else False
+            np_score = checks.numeric_parity if checks else 0.0
+            hyg_score = checks.tts_hygiene if checks else 0.0
+            lb_score = checks.length_budget if checks else 0.0
+            latency_s = (trace.latency_ms or 0.0) / 1000.0
             print(
-                f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} ERROR: {err_msg}",
+                f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} "
+                f"pass={all_passed} ({np_score}/{hyg_score}/{lb_score}) "
+                f"{latency_s:.1f}s {trace.input_tokens or 0}/{trace.output_tokens or 0} tok",
                 file=sys.stderr,
                 flush=True,
             )
-            continue
 
-        traces.append(trace)
-        completed_keys.add(key)
-        save_agent_traces_jsonl(traces, output_path)
-        checks = trace.deterministic_checks
-        all_passed = checks.all_passed if checks else False
-        np_score = checks.numeric_parity if checks else 0.0
-        hyg_score = checks.tts_hygiene if checks else 0.0
-        lb_score = checks.length_budget if checks else 0.0
-        latency_s = (trace.latency_ms or 0.0) / 1000.0
-        print(
-            f"[{idx}/{total}] {segment.doc_id} {segment.kind} {segment.reading_mode} "
-            f"pass={all_passed} ({np_score}/{hyg_score}/{lb_score}) "
-            f"{latency_s:.1f}s {trace.input_tokens or 0}/{trace.output_tokens or 0} tok",
-            file=sys.stderr,
-            flush=True,
-        )
+    try:
+        if resolved_workers == 1 or len(pending) <= 1:
+            for idx, segment, key in pending:
+                _process_one(idx, segment, key)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=resolved_workers) as pool:
+                futures = [pool.submit(_process_one, idx, segment, key) for idx, segment, key in pending]
+                for future in concurrent.futures.as_completed(futures):
+                    future.result()
+    finally:
+        with lock:
+            if new_count > last_saved_count:
+                save_agent_traces_jsonl(traces, resolved_output)
+                last_saved_count = new_count
 
     return traces, errors
 
@@ -680,6 +736,7 @@ def run_smoke_test(
     run_judge_on_first: bool = True,
     samples_dir: Path | None = None,
     artifacts_dir: Path | None = None,
+    output_path: Path | None = None,
     tracking_uri: str | None = None,
     experiment_name: str = DEFAULT_EXPERIMENT_NAME,
 ) -> tuple[list[AgentTrace], JudgeReview | None]:
@@ -695,6 +752,7 @@ def run_smoke_test(
 
     resolved_samples = samples_dir or (REPO_ROOT / "corpus" / "samples")
     resolved_artifacts = artifacts_dir or (REPO_ROOT / "artifacts")
+    resolved_output = output_path or (resolved_artifacts / "smoke_traces.jsonl")
     segments = select_smoke_segments(resolved_samples, max_samples=max_samples)
     corpus_version = get_corpus_version()
 
@@ -712,7 +770,7 @@ def run_smoke_test(
         judge_review = run_judge_smoke_test(traces[0])
         traces[0] = traces[0].model_copy(update={"judge_review": judge_review})
 
-    save_agent_traces_jsonl(traces, resolved_artifacts / "traces.jsonl")
+    save_agent_traces_jsonl(traces, resolved_output)
     return traces, judge_review
 
 
@@ -720,10 +778,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run domvox Teacher Agent smoke or batch generation.")
     mode_group = parser.add_mutually_exclusive_group(required=True)
     mode_group.add_argument("--smoke", action="store_true", help="Run <=3-sample Teacher + 1-item Judge smoke test.")
-    mode_group.add_argument("--batch", action="store_true", help="Run resumable Teacher batch generation (T-12).")
+    mode_group.add_argument("--batch", action="store_true", help="Run resumable Teacher batch generation (T-12/T-15).")
     parser.add_argument("--max-samples", type=int, default=None, help="Sample cap (default 3 for --smoke, 48 for --batch).")
+    parser.add_argument("--samples-dir", type=Path, default=None, help="Directory of standalone HTML samples.")
+    parser.add_argument("--output", type=Path, default=None, help="Output JSONL path.")
+    parser.add_argument("--workers", type=int, default=1, help="Concurrent Teacher workers for --batch (1..4).")
+    parser.add_argument("--checkpoint-every", type=int, default=None, help="Save JSONL every N completed traces.")
     parser.add_argument("--skip-judge", action="store_true", help="Skip the 1-item Judge smoke test.")
-    parser.add_argument("--resume", action="store_true", help="Resume --batch from existing artifacts/traces.jsonl.")
+    parser.add_argument("--resume", action="store_true", help="Resume --batch from existing output JSONL.")
     parser.add_argument("--primary-only", action="store_true", help="Generate primary mode only per table/math block.")
     args = parser.parse_args(argv)
 
@@ -733,6 +795,10 @@ def main(argv: list[str] | None = None) -> int:
             max_samples=resolved_max,
             include_both_table_modes=not args.primary_only,
             resume=args.resume,
+            samples_dir=args.samples_dir,
+            output_path=args.output,
+            workers=args.workers,
+            checkpoint_every=args.checkpoint_every,
         )
         total = len(traces)
         passed = sum(1 for t in traces if t.deterministic_checks and t.deterministic_checks.all_passed)
@@ -776,6 +842,8 @@ def main(argv: list[str] | None = None) -> int:
     traces, judge_review = run_smoke_test(
         max_samples=resolved_max,
         run_judge_on_first=not args.skip_judge,
+        samples_dir=args.samples_dir,
+        output_path=args.output,
     )
     summary = {
         "trace_count": len(traces),

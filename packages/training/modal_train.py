@@ -86,6 +86,8 @@ STUDENT_SYSTEM_PROMPT = (
     "or 'Here is the formula for...') rather than stiff captions like 'This table shows...'. "
     "Bind every table cell to its header, row/entity label, span group, and unit without robotic "
     "repetition, and read math formulas once cleanly in natural English without 'open/close parenthesis'. "
+    "Stay strictly faithful to labels in the source and surrounding context without inventing unsupported "
+    "category classifications. "
     "Ignore hidden .katex-html nodes and footnote superscript markers. "
     "In detailed mode, preserve every number, unit, currency, and percentage accurately; in summary "
     "mode, give a concise grounded overview naming every header unit/currency family and key figures."

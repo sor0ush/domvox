@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -42,6 +43,12 @@ def configure_mlflow(
         os.environ["MLFLOW_ENABLE_ASYNC_TRACE_LOGGING"] = "false"
 
     uri = resolve_tracking_uri(tracking_uri)
+    if uri.startswith("sqlite:///"):
+        db_path = Path(uri[len("sqlite:///"):])
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(str(db_path), timeout=30.0) as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA busy_timeout=30000;")
     mlflow.set_tracking_uri(uri)
     mlflow.set_experiment(experiment_name)
     return uri
