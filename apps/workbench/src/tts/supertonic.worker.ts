@@ -1,8 +1,10 @@
 import * as ort from "onnxruntime-web/webgpu";
 import {
   SUPERTONIC_ENGINE_ID,
+  SUPERTONIC_LANGUAGES,
   SUPERTONIC_MODEL_ID,
   SUPERTONIC_SAMPLE_RATE,
+  SUPERTONIC_VOICES,
   chunkTextForTts,
   clampDenoisingSteps,
   clampSpeed,
@@ -456,7 +458,15 @@ class Supertonic3WorkerAdapter implements TtsEngineAdapter {
     }
 
     const started = performance.now();
-    const maxChars = getMaxChunkCharsForLanguage(params.language);
+    const language: SupertonicLanguage = (SUPERTONIC_LANGUAGES as readonly string[]).includes(
+      params.language,
+    )
+      ? (params.language as SupertonicLanguage)
+      : "en";
+    const voice: SupertonicVoice = (SUPERTONIC_VOICES as readonly string[]).includes(params.voice)
+      ? (params.voice as SupertonicVoice)
+      : "F1";
+    const maxChars = getMaxChunkCharsForLanguage(language);
     const chunks = chunkTextForTts(params.text, maxChars);
     if (chunks.length === 0) {
       return {
@@ -468,13 +478,13 @@ class Supertonic3WorkerAdapter implements TtsEngineAdapter {
       };
     }
 
-    const style = await this.getVoiceStyle(params.voice);
+    const style = await this.getVoiceStyle(voice);
     const numInferenceSteps = clampDenoisingSteps(params.steps);
     const speed = clampSpeed(params.speed);
 
     const pcmChunks: Float32Array[] = [];
     for (const chunk of chunks) {
-      const pcm = await this.inferChunk(chunk, params.language, style, numInferenceSteps, speed);
+      const pcm = await this.inferChunk(chunk, language, style, numInferenceSteps, speed);
       pcmChunks.push(pcm);
     }
 

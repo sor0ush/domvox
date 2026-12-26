@@ -41,13 +41,20 @@ import {
   walkAndTagIframeDocument,
 } from "./dom/walker.ts";
 import {
-  SUPERTONIC_ENGINE_ID,
+  DEFAULT_TTS_ENGINE_ID,
+  NEUTTS_ENGINE_ID,
+  NEUTTS_LANGUAGES,
+  NEUTTS_LANGUAGE_LABELS,
+  NEUTTS_SAMPLE_RATE,
+  NEUTTS_VOICE_PRESETS,
   SUPERTONIC_LANGUAGES,
   SUPERTONIC_LANGUAGE_LABELS,
   SUPERTONIC_SAMPLE_RATE,
   SUPERTONIC_VOICES,
-  type SupertonicLanguage,
-  type SupertonicVoice,
+  TTS_ENGINE_IDS,
+  TTS_ENGINE_LABELS,
+  getDefaultVoiceForEngine,
+  type TtsEngineId,
 } from "./tts/adapter.ts";
 import {
   TtsManager,
@@ -116,8 +123,9 @@ let cardElements = new Map<string, HTMLElement>();
 let activeSegmentIndex = -1;
 
 const ttsSettings: TtsSettings = {
+  engineId: DEFAULT_TTS_ENGINE_ID,
   language: "en",
-  voice: "F1",
+  voice: "amelia",
   steps: 5,
   speed: 1.05,
   pauseMs: 350,
@@ -125,6 +133,7 @@ const ttsSettings: TtsSettings = {
 
 function getSynthSettings(): Omit<TtsSettings, "pauseMs"> {
   return {
+    engineId: ttsSettings.engineId,
     language: ttsSettings.language,
     voice: ttsSettings.voice,
     steps: ttsSettings.steps,
@@ -145,7 +154,7 @@ app.innerHTML = `
         <h1 class="brand-title">domvox</h1>
         <span class="brand-sub">Read-Aloud Workbench</span>
         <span id="bridge-pill" class="status-pill warn">Loading samples…</span>
-        <span id="engine-pill" class="status-pill">Supertonic-3 Idle</span>
+        <span id="engine-pill" class="status-pill">NeuTTS Mini 1 Idle</span>
         <button id="btn-preload" type="button" class="btn btn-sm">Preload TTS</button>
       </div>
       <div class="transport-group">
@@ -163,6 +172,10 @@ app.innerHTML = `
     </div>
     <div class="topbar-row">
       <div class="settings-group">
+        <span class="control-field">
+          <label for="sel-engine">TTS</label>
+          <select id="sel-engine"></select>
+        </span>
         <span class="control-field">
           <label for="sel-lang">Lang</label>
           <select id="sel-lang"></select>
@@ -234,7 +247,7 @@ app.innerHTML = `
       <div class="pane-toolbar">
         <span class="pane-title">Segments &amp; Audio Review</span>
         <span id="review-summary-pill" class="status-pill">0 reviewed</span>
-        <span id="active-lang-hint" class="status-pill accent">&lt;en&gt;</span>
+        <span id="active-lang-hint" class="status-pill accent">NeuTTS · en</span>
       </div>
       <div id="segment-list" class="segment-list">
         <div class="empty-state">Select a sample HTML page or paste HTML to extract segments.</div>
@@ -258,6 +271,7 @@ const btnNext = document.querySelector<HTMLButtonElement>("#btn-next")!;
 const segCounter = document.querySelector<HTMLSpanElement>("#seg-counter")!;
 const btnExportWav = document.querySelector<HTMLButtonElement>("#btn-export-wav")!;
 const btnExportJsonl = document.querySelector<HTMLButtonElement>("#btn-export-jsonl")!;
+const selEngine = document.querySelector<HTMLSelectElement>("#sel-engine")!;
 const selLang = document.querySelector<HTMLSelectElement>("#sel-lang")!;
 const selVoice = document.querySelector<HTMLSelectElement>("#sel-voice")!;
 const rngSteps = document.querySelector<HTMLInputElement>("#rng-steps")!;
@@ -283,22 +297,70 @@ const docSummary = document.querySelector<HTMLDivElement>("#doc-summary")!;
 const docFrame = document.querySelector<HTMLIFrameElement>("#doc-frame")!;
 const segmentListEl = document.querySelector<HTMLDivElement>("#segment-list")!;
 
-// Populate selects
-for (const lang of SUPERTONIC_LANGUAGES) {
+// Populate engine, language, and voice selects
+for (const engineId of TTS_ENGINE_IDS) {
   const opt = document.createElement("option");
-  opt.value = lang;
-  opt.textContent = SUPERTONIC_LANGUAGE_LABELS[lang];
-  selLang.appendChild(opt);
+  opt.value = engineId;
+  opt.textContent = TTS_ENGINE_LABELS[engineId];
+  selEngine.appendChild(opt);
 }
-selLang.value = ttsSettings.language;
+selEngine.value = ttsSettings.engineId ?? DEFAULT_TTS_ENGINE_ID;
 
-for (const voice of SUPERTONIC_VOICES) {
-  const opt = document.createElement("option");
-  opt.value = voice;
-  opt.textContent = voice;
-  selVoice.appendChild(opt);
+function syncEngineControls(): void {
+  const activeEngine: TtsEngineId = ttsSettings.engineId ?? DEFAULT_TTS_ENGINE_ID;
+  const isNeuTts = activeEngine === NEUTTS_ENGINE_ID;
+
+  selLang.innerHTML = "";
+  const langs: readonly string[] = isNeuTts ? NEUTTS_LANGUAGES : SUPERTONIC_LANGUAGES;
+  for (const lang of langs) {
+    const opt = document.createElement("option");
+    opt.value = lang;
+    opt.textContent = isNeuTts
+      ? NEUTTS_LANGUAGE_LABELS[lang as keyof typeof NEUTTS_LANGUAGE_LABELS]
+      : SUPERTONIC_LANGUAGE_LABELS[lang as keyof typeof SUPERTONIC_LANGUAGE_LABELS];
+    selLang.appendChild(opt);
+  }
+  if (!langs.includes(ttsSettings.language)) {
+    ttsSettings.language = "en";
+  }
+  selLang.value = ttsSettings.language;
+
+  selVoice.innerHTML = "";
+  if (isNeuTts) {
+    for (const preset of NEUTTS_VOICE_PRESETS) {
+      const opt = document.createElement("option");
+      opt.value = preset.id;
+      opt.textContent = preset.label;
+      selVoice.appendChild(opt);
+    }
+    if (!NEUTTS_VOICE_PRESETS.some((preset) => preset.id === ttsSettings.voice)) {
+      ttsSettings.voice = getDefaultVoiceForEngine(activeEngine, ttsSettings.language);
+    }
+    rngSteps.disabled = true;
+    rngSpeed.disabled = true;
+    rngSteps.title = "Supertonic 3 only";
+    rngSpeed.title = "Supertonic 3 only";
+    activeLangHint.textContent = `NeuTTS · ${ttsSettings.language}`;
+  } else {
+    for (const voice of SUPERTONIC_VOICES) {
+      const opt = document.createElement("option");
+      opt.value = voice;
+      opt.textContent = voice;
+      selVoice.appendChild(opt);
+    }
+    if (!(SUPERTONIC_VOICES as readonly string[]).includes(ttsSettings.voice)) {
+      ttsSettings.voice = getDefaultVoiceForEngine(activeEngine, ttsSettings.language);
+    }
+    rngSteps.disabled = false;
+    rngSpeed.disabled = false;
+    rngSteps.title = "";
+    rngSpeed.title = "";
+    activeLangHint.textContent = `<${ttsSettings.language}>`;
+  }
+  selVoice.value = ttsSettings.voice;
 }
-selVoice.value = ttsSettings.voice;
+
+syncEngineControls();
 
 rngSteps.value = String(ttsSettings.steps);
 valSteps.textContent = String(ttsSettings.steps);
@@ -559,7 +621,7 @@ async function submitReview(
       edited_spoken_text: verdict === "edit" ? editedText : null,
       failure_tags: Array.from(draft.failure_tags),
       notes: draft.notes,
-      tts_engine: SUPERTONIC_ENGINE_ID,
+      tts_engine: ttsSettings.engineId ?? DEFAULT_TTS_ENGINE_ID,
       listened_duration_ms: player.getListenedDurationMs(seg.segment_id),
     });
   } catch (err) {
@@ -1092,9 +1154,11 @@ async function handleExportWav(): Promise<void> {
 
   try {
     const synthSettings = getSynthSettings();
+    const activeEngine: TtsEngineId = ttsSettings.engineId ?? DEFAULT_TTS_ENGINE_ID;
     const buffers: Float32Array[] = [];
     const bufferKinds: BlockKind[] = [];
-    let sampleRate = SUPERTONIC_SAMPLE_RATE;
+    let sampleRate =
+      activeEngine === NEUTTS_ENGINE_ID ? NEUTTS_SAMPLE_RATE : SUPERTONIC_SAMPLE_RATE;
 
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i];
@@ -1120,7 +1184,8 @@ async function handleExportWav(): Promise<void> {
       .slice(0, -1)
       .map((kind, idx) => computeInterSegmentPauseMs(kind, bufferKinds[idx + 1], ttsSettings.pauseMs));
     const blob = createMergedWavBlob(buffers, boundaryPausesMs, sampleRate);
-    const filename = `${currentSample?.doc_id ?? "domvox"}-${readingMode}-${ttsSettings.voice}.wav`;
+    const engineShort = activeEngine === NEUTTS_ENGINE_ID ? "neutts" : "s3";
+    const filename = `${currentSample?.doc_id ?? "domvox"}-${readingMode}-${engineShort}-${ttsSettings.voice}.wav`;
     triggerBlobDownload(blob, filename);
     showToast(`Downloaded ${filename} (${sampleRate} Hz mono 16-bit PCM WAV).`);
   } catch (err) {
@@ -1164,15 +1229,31 @@ btnStop.addEventListener("click", () => player.stop());
 btnExportWav.addEventListener("click", () => void handleExportWav());
 btnExportJsonl.addEventListener("click", handleExportJsonl);
 
+selEngine.addEventListener("change", () => {
+  const nextEngine = selEngine.value as TtsEngineId;
+  player.stop();
+  ttsSettings.engineId = nextEngine;
+  syncEngineControls();
+  ttsManager.setEngine(nextEngine);
+  updateCachePill();
+  showToast(`Switched TTS engine to ${TTS_ENGINE_LABELS[nextEngine]}.`);
+});
+
 selLang.addEventListener("change", () => {
-  ttsSettings.language = selLang.value as SupertonicLanguage;
-  activeLangHint.textContent = `<${ttsSettings.language}>`;
+  ttsSettings.language = selLang.value;
+  if (ttsSettings.engineId === NEUTTS_ENGINE_ID) {
+    ttsSettings.voice = getDefaultVoiceForEngine(NEUTTS_ENGINE_ID, ttsSettings.language);
+    selVoice.value = ttsSettings.voice;
+    activeLangHint.textContent = `NeuTTS · ${ttsSettings.language}`;
+  } else {
+    activeLangHint.textContent = `<${ttsSettings.language}>`;
+  }
   ttsManager.clearCache();
   updateCachePill();
 });
 
 selVoice.addEventListener("change", () => {
-  ttsSettings.voice = selVoice.value as SupertonicVoice;
+  ttsSettings.voice = selVoice.value;
   ttsManager.clearCache();
   updateCachePill();
 });

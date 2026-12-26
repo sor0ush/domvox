@@ -123,7 +123,7 @@ class HumanReview(StrictModel):
     edited_spoken_text: str | None = None
     failure_tags: list[FailureTag] = Field(default_factory=list)
     notes: str = ""
-    tts_engine: str = "supertonic-3-onnx"
+    tts_engine: str = "neutts-mini-1-wasm"
     listened_duration_ms: float | None = Field(default=None, ge=0.0)
     recorded_at_iso: str = Field(min_length=1)
     mlflow_logged: bool = False

@@ -22,16 +22,24 @@ import {
   matchBridgeTraceToSegment,
 } from "../src/data/traces.ts";
 import {
+  DEFAULT_TTS_ENGINE_ID,
+  NEUTTS_ENGINE_ID,
+  NEUTTS_VOICE_PRESETS,
   SUPERTONIC_ENGINE_ID,
   SUPERTONIC_LANGUAGES,
   SUPERTONIC_MODEL_ID,
+  TTS_ENGINE_IDS,
   chunkTextForTts,
   clampDenoisingSteps,
   clampSpeed,
   encodeSupertonic3Text,
+  getDefaultVoiceForEngine,
   getMaxChunkCharsForLanguage,
+  getNeuTtsAssetUrl,
+  getNeuTtsMaxChunkChars,
   getVoiceStyleUrl,
   preprocessSupertonic3Text,
+  stripAnyLanguageTag,
   wrapWithLanguageTag,
 } from "../src/tts/adapter.ts";
 import {
@@ -214,6 +222,37 @@ describe("Supertonic adapter and look-ahead helpers", () => {
       speed: 1.05,
     });
     expect(k1).not.toBe(k2);
+
+    const kSup = buildSynthesisCacheKey("seg-001", "Hello", {
+      engineId: SUPERTONIC_ENGINE_ID,
+      language: "en",
+      voice: "M1",
+      steps: 5,
+      speed: 1.05,
+    });
+    expect(kSup).not.toBe(k2);
+  });
+
+  test("exposes NeuTTS Mini 1 voice presets, chunk limits, and asset URLs", () => {
+    expect(DEFAULT_TTS_ENGINE_ID).toBe(NEUTTS_ENGINE_ID);
+    expect(TTS_ENGINE_IDS).toEqual([NEUTTS_ENGINE_ID, SUPERTONIC_ENGINE_ID]);
+    expect(NEUTTS_VOICE_PRESETS.length).toBe(20);
+    for (const preset of NEUTTS_VOICE_PRESETS) {
+      expect(preset.transcript.trim().length).toBeGreaterThan(0);
+    }
+    const amelia = NEUTTS_VOICE_PRESETS.find((v) => v.id === "amelia");
+    expect(amelia?.transcript).toBe("It is part of the National Underground Railroad Network");
+    expect(getNeuTtsAssetUrl("voices/amelia.mtv")).toBe(
+      "https://huggingface.co/brevitech/neutts-mini-1-web/resolve/main/voices/amelia.mtv",
+    );
+    expect(getNeuTtsMaxChunkChars("zh")).toBe(50);
+    expect(getNeuTtsMaxChunkChars("ko")).toBe(90);
+    expect(getNeuTtsMaxChunkChars("en")).toBe(220);
+    expect(getDefaultVoiceForEngine(SUPERTONIC_ENGINE_ID, "fr")).toBe("F1");
+    expect(getDefaultVoiceForEngine(NEUTTS_ENGINE_ID, "fr")).toBe("camille");
+    expect(getDefaultVoiceForEngine(NEUTTS_ENGINE_ID, "en-GB")).toBe("amelia");
+    expect(stripAnyLanguageTag("<en>Hello world.</en>")).toBe("Hello world.");
+    expect(stripAnyLanguageTag("Plain text.")).toBe("Plain text.");
   });
 });
 
@@ -268,7 +307,7 @@ describe("Sample sanitization and trace/review contracts", () => {
         edited_spoken_text: "   ",
         failure_tags: ["raw_syntax"],
         notes: "",
-        tts_engine: SUPERTONIC_ENGINE_ID,
+        tts_engine: NEUTTS_ENGINE_ID,
         listened_duration_ms: 1200,
       }),
     ).toThrow();
@@ -281,7 +320,7 @@ describe("Sample sanitization and trace/review contracts", () => {
       edited_spoken_text: "Annual billing saves eighteen percent.",
       failure_tags: ["tts_mispronunciation", "tts_mispronunciation"],
       notes: "Spelled out percentage for clearer prosody.",
-      tts_engine: SUPERTONIC_ENGINE_ID,
+      tts_engine: NEUTTS_ENGINE_ID,
       listened_duration_ms: 1450.7,
     });
     expect(review.trace_id).toBe(trace.lineage.trace_id);

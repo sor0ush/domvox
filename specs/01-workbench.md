@@ -14,10 +14,11 @@
   - Separate ratings for **`script_listenability`** (LLM quality) vs. **`voice_delivery`** (TTS audio quality)
   - Exact 6 failure tags from `contracts/schema.ts` (`FailureTag`).
 
-## Web Worker 1 — Supertonic-3 ONNX TTS
-- Runtime: `onnxruntime-web/webgpu` (`1.31.0-dev` matching `@huggingface/transformers@^4.3.2`, ES module worker, `ort.env.wasm.proxy = false`, `optimizeDeps.exclude`).
-- Default engine: official `Supertone/supertonic-3` (`duration_predictor`, `text_encoder`, `vector_estimator`, `vocoder` ONNX graphs, ~398 MB cached via Cache API; WebGPU with automatic WASM fallback reusing fetched bytes, 44,100 Hz mono `Float32Array`, transferable buffers) behind `TtsEngineAdapter`.
-- Settings: voice (`F1`–`F5`, `M1`–`M5` JSON voice styles), language tag wrapper (31 official languages + `na`), denoising steps (`2`–`10`), playback speed (`0.7`–`1.5`), reading mode (`detailed` / `summary`), and inter-segment pause (ms).
+## Web Worker 1 — Dual In-Browser TTS Engines (NeuTTS Mini 1 + Supertonic-3)
+- Runtime: `neutts.worker.ts` Emscripten WASM engine (default) plus `onnxruntime-web/webgpu` (`1.31.0-dev` matching `@huggingface/transformers@^4.3.2`, ES module worker, `ort.env.wasm.proxy = false`, `optimizeDeps.exclude`).
+- Default engine: `brevitech/neutts-mini-1-web` (`neutts-mini-1-wasm`, ~85 MB Q8_0 GGUF + WASM cached via Cache API, 24,000 Hz mono, 20 built-in voices, 9 language tags including `zh` G2P, NeuTTS Open License 1.1) behind `TtsEngineAdapter`.
+- Optional engine: official `Supertone/supertonic-3` (`duration_predictor`, `text_encoder`, `vector_estimator`, `vocoder` ONNX graphs, ~398 MB cached via Cache API; WebGPU with automatic WASM fallback reusing fetched bytes, 44,100 Hz mono `Float32Array`, transferable buffers).
+- Settings: TTS engine switcher, voice (NeuTTS presets or `F1`–`F5`/`M1`–`M5`), language tag wrapper, denoising steps (`2`–`10`, Supertonic 3 only), playback speed (`0.7`–`1.5`, Supertonic 3 only), reading mode (`detailed` / `summary`), and inter-segment pause (ms).
 - **Look-Ahead Queue (`src/tts/ttsManager.ts`):** Foreground priority ahead of prefetch; pre-synthesizes segments `i+1` and `i+2` while segment `i` plays.
 
 ## Audio Transport, WAV Merger & Persistence

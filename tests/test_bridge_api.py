@@ -51,7 +51,7 @@ def _review_payload(trace_id: str, **overrides: object) -> dict[str, object]:
         "edited_spoken_text": None,
         "failure_tags": ["bad_prosody"],
         "notes": "Script is clear; voice rushed unit.",
-        "tts_engine": "supertonic-3-onnx",
+        "tts_engine": "neutts-mini-1-wasm",
         "listened_duration_ms": 2100.0,
         "recorded_at_iso": "2026-12-26T15:00:00Z",
         "mlflow_logged": False,

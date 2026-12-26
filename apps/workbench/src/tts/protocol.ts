@@ -1,8 +1,4 @@
-import type {
-  SupertonicLanguage,
-  SupertonicVoice,
-  TtsProgressEvent,
-} from "./adapter.ts";
+import type { TtsProgressEvent } from "./adapter.ts";
 
 export type MainToWorkerMessage =
   | { type: "init"; requestId: string }
@@ -11,8 +7,8 @@ export type MainToWorkerMessage =
       requestId: string;
       segmentId: string;
       text: string;
-      language: SupertonicLanguage;
-      voice: SupertonicVoice;
+      language: string;
+      voice: string;
       steps: number;
       speed: number;
     }

@@ -106,7 +106,7 @@ def _sample_human_review(**overrides: object) -> dict[str, object]:
         "edited_spoken_text": "The L4 GPU costs eighty cents an hour.",
         "failure_tags": ["bad_prosody", "tts_mispronunciation"],
         "notes": "Script reads well; voice rushed the unit.",
-        "tts_engine": "supertonic-3-onnx",
+        "tts_engine": "neutts-mini-1-wasm",
         "listened_duration_ms": 2500.0,
         "recorded_at_iso": "2026-12-26T12:05:00Z",
         "mlflow_logged": True,

@@ -1,17 +1,19 @@
 import {
-  SUPERTONIC_ENGINE_ID,
+  DEFAULT_TTS_ENGINE_ID,
+  NEUTTS_ENGINE_ID,
+  NEUTTS_SAMPLE_RATE,
   SUPERTONIC_SAMPLE_RATE,
   clampDenoisingSteps,
   clampSpeed,
-  type SupertonicLanguage,
-  type SupertonicVoice,
+  type TtsEngineId,
   type TtsProgressEvent,
 } from "./adapter.ts";
 import type { MainToWorkerMessage, WorkerToMainMessage } from "./protocol.ts";
 
 export interface TtsSettings {
-  language: SupertonicLanguage;
-  voice: SupertonicVoice;
+  engineId?: TtsEngineId;
+  language: string;
+  voice: string;
   steps: number;
   speed: number;
   pauseMs: number;
@@ -69,9 +71,10 @@ export function buildSynthesisCacheKey(
   text: string,
   settings: Omit<TtsSettings, "pauseMs">,
 ): string {
+  const engineId = settings.engineId ?? DEFAULT_TTS_ENGINE_ID;
   const steps = clampDenoisingSteps(settings.steps);
   const speed = clampSpeed(settings.speed);
-  return `${SUPERTONIC_ENGINE_ID}|${segmentId}|${settings.language}|${settings.voice}|s${steps}|v${speed}|${text.trim()}`;
+  return `${engineId}|${segmentId}|${settings.language}|${settings.voice}|s${steps}|v${speed}|${text.trim()}`;
 }
 
 export function computeLookaheadIndices(
@@ -94,6 +97,7 @@ export function computeLookaheadIndices(
 
 export class TtsManager {
   private worker: Worker | null = null;
+  private activeEngineId: TtsEngineId = DEFAULT_TTS_ENGINE_ID;
   private engineState: EngineLoadState = "unloaded";
   private backendLabel = "";
   private requestCounter = 0;
@@ -113,6 +117,37 @@ export class TtsManager {
 
   getEngineState(): EngineLoadState {
     return this.engineState;
+  }
+
+  getActiveEngineId(): TtsEngineId {
+    return this.activeEngineId;
+  }
+
+  private getEngineDisplayName(engineId: TtsEngineId = this.activeEngineId): string {
+    return engineId === NEUTTS_ENGINE_ID ? "NeuTTS Mini 1" : "Supertonic-3";
+  }
+
+  private getDefaultSampleRate(engineId: TtsEngineId = this.activeEngineId): number {
+    return engineId === NEUTTS_ENGINE_ID ? NEUTTS_SAMPLE_RATE : SUPERTONIC_SAMPLE_RATE;
+  }
+
+  setEngine(engineId: TtsEngineId): void {
+    if (engineId === this.activeEngineId) return;
+    while (this.queue.length > 0) {
+      const job = this.queue.shift();
+      job?.reject(new Error("TTS engine switched."));
+    }
+    for (const [reqId, pending] of this.rpcRequests.entries()) {
+      this.rpcRequests.delete(reqId);
+      pending.reject(new Error("TTS engine switched."));
+    }
+    this.worker?.terminate();
+    this.worker = null;
+    this.activeJob = null;
+    this.clearCache();
+    this.activeEngineId = engineId;
+    this.backendLabel = "";
+    this.setEngineState("unloaded", `${this.getEngineDisplayName(engineId)} Idle`);
   }
 
   getStatus(segmentId: string): SegmentAudioStatus {
@@ -140,9 +175,14 @@ export class TtsManager {
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
-    const worker = new Worker(new URL("./supertonic.worker.ts", import.meta.url), {
-      type: "module",
-    });
+    const worker =
+      this.activeEngineId === NEUTTS_ENGINE_ID
+        ? new Worker(new URL("./neutts.worker.ts", import.meta.url), {
+            type: "module",
+          })
+        : new Worker(new URL("./supertonic.worker.ts", import.meta.url), {
+            type: "module",
+          });
 
     worker.onmessage = (event: MessageEvent<WorkerToMainMessage>) => {
       const msg = event.data;
@@ -164,7 +204,7 @@ export class TtsManager {
         const backendSuffix = this.backendLabel ? ` · ${this.backendLabel}` : "";
         this.setEngineState(
           "ready",
-          `Supertonic-3 Ready${backendSuffix} (${msg.sampleRate || SUPERTONIC_SAMPLE_RATE} Hz)`,
+          `${this.getEngineDisplayName()} Ready${backendSuffix} (${msg.sampleRate || this.getDefaultSampleRate()} Hz)`,
         );
         const pending = this.rpcRequests.get(msg.requestId);
         if (pending) {
@@ -227,7 +267,8 @@ export class TtsManager {
 
   async init(): Promise<void> {
     if (this.engineState === "ready") return;
-    this.setEngineState("loading", "Initializing Supertonic-3 ONNX…");
+    const label = this.activeEngineId === NEUTTS_ENGINE_ID ? "WASM" : "ONNX";
+    this.setEngineState("loading", `Initializing ${this.getEngineDisplayName()} ${label}…`);
     try {
       await this.postRpc({ type: "init", requestId: this.nextRequestId() });
     } catch (err) {
@@ -243,6 +284,9 @@ export class TtsManager {
     settings: Omit<TtsSettings, "pauseMs">,
     priority: "high" | "prefetch" = "high",
   ): Promise<CachedAudioEntry> {
+    if (settings.engineId && settings.engineId !== this.activeEngineId) {
+      this.setEngine(settings.engineId);
+    }
     const trimmed = text.trim();
     const key = buildSynthesisCacheKey(segmentId, trimmed, settings);
 
@@ -271,10 +315,10 @@ export class TtsManager {
         key,
         segmentId,
         pcm: new Float32Array(0),
-        sampleRate: SUPERTONIC_SAMPLE_RATE,
+        sampleRate: this.getDefaultSampleRate(),
         durationMs: 0,
         latencyMs: 0,
-        engineId: SUPERTONIC_ENGINE_ID,
+        engineId: this.activeEngineId,
       };
       this.cache.set(segmentId, emptyEntry);
       this.statuses.set(segmentId, "ready");
@@ -333,7 +377,8 @@ export class TtsManager {
     this.callbacks.onSegmentStatus?.(job.segmentId, "synthesizing");
 
     if (this.engineState === "unloaded") {
-      this.setEngineState("loading", "Loading Supertonic-3 ONNX…");
+      const label = this.activeEngineId === NEUTTS_ENGINE_ID ? "WASM" : "ONNX";
+      this.setEngineState("loading", `Loading ${this.getEngineDisplayName()} ${label}…`);
     }
 
     this.postRpc(
@@ -357,7 +402,7 @@ export class TtsManager {
           key: job.key,
           segmentId: job.segmentId,
           pcm: msg.pcm,
-          sampleRate: msg.sampleRate || SUPERTONIC_SAMPLE_RATE,
+          sampleRate: msg.sampleRate || this.getDefaultSampleRate(),
           durationMs: msg.durationMs,
           latencyMs: msg.latencyMs,
           engineId: msg.engineId,
@@ -366,7 +411,7 @@ export class TtsManager {
           const backendSuffix = this.backendLabel ? ` · ${this.backendLabel}` : "";
           this.setEngineState(
             "ready",
-            `Supertonic-3 Ready${backendSuffix} (${entry.sampleRate} Hz)`,
+            `${this.getEngineDisplayName()} Ready${backendSuffix} (${entry.sampleRate} Hz)`,
           );
         }
         this.cache.set(job.segmentId, entry);
@@ -448,6 +493,6 @@ export class TtsManager {
     this.worker = null;
     this.activeJob = null;
     this.backendLabel = "";
-    this.setEngineState("unloaded", "Supertonic-3 Idle");
+    this.setEngineState("unloaded", `${this.getEngineDisplayName()} Idle`);
   }
 }

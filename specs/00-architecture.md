@@ -16,7 +16,7 @@
 | **Teacher Agent** | `Qwen/Qwen4-35B-A3B` | `TEACHER_BASE_URL` (OpenAI-compatible / HF Router) |
 | **Cross-Family Judge** | `openai:/deepseek-ai/DeepSeek-V4.1-Flash` (fallback: `openai/gpt-oss-120b`) | `OPENAI_BASE_URL` / `JUDGE_BASE_URL` via MLflow 3 `Guidelines` / `MemAlign` |
 | **Browser Student** | `Qwen/Qwen3.5-0.8B` (`enable_thinking=False`, text-only `qwen3_5_text`) | Modal LoRA -> 4-bit ONNX (`<hf-user>/domvox-qwen3.5-0.8b-onnx`, ~512 MB `q4f16`) -> Transformers.js v4 WebGPU |
-| **Local TTS** | `Supertone/supertonic-3` (31 languages + `na`, `F1`–`F5`/`M1`–`M5`) | `onnxruntime-web/webgpu` (WebGPU with WASM fallback, 44.1 kHz mono, Cache API) |
+| **Local TTS** | `brevitech/neutts-mini-1-web` (default, 8 langs, 20 voices) + `Supertone/supertonic-3` (31 langs + `na`) | Browser workers: NeuTTS WASM (24 kHz, ~85 MB) & `onnxruntime-web/webgpu` (44.1 kHz), Cache API |
 
 ## Compute Budget Split
 - **HF Credits ($16, expiring — Day 1 priority):** Teacher Agent trace generation, Judge alignment, and final held-out 4-way eval. Push permanent dataset to `datasets/<hf-user>/domvox-traces`.
