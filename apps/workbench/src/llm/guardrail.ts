@@ -264,16 +264,36 @@ function parseWordNumbers(text: string): number[] {
       idx += 1;
       continue;
     }
-    if (tok in WORD_ONES || tok in WORD_TENS || tok === "hundred") {
+    const isAUnitScale =
+      tok === "a" &&
+      idx + 1 < tokens.length &&
+      (tokens[idx + 1] === "hundred" || tokens[idx + 1] in WORD_SCALES);
+    if (tok in WORD_ONES || tok in WORD_TENS || tok === "hundred" || isAUnitScale) {
       let total = 0;
       let current = 0;
       let saw = false;
       let decDigits: string[] | null = null;
       let j = idx;
+      if (isAUnitScale) {
+        current = 1;
+        saw = true;
+        j += 1;
+      }
       while (j < tokens.length) {
         const t = tokens[j];
         if (decDigits !== null) {
-          if (t in WORD_ONES && WORD_ONES[t] < 10) {
+          if (t in WORD_TENS) {
+            const nextTok = tokens[j + 1];
+            if (nextTok && nextTok in WORD_ONES && WORD_ONES[nextTok] >= 1 && WORD_ONES[nextTok] <= 9) {
+              decDigits.push(String(WORD_TENS[t] + WORD_ONES[nextTok]));
+              j += 2;
+              continue;
+            }
+            decDigits.push(String(WORD_TENS[t]));
+            j += 1;
+            continue;
+          }
+          if (t in WORD_ONES) {
             decDigits.push(String(WORD_ONES[t]));
             j += 1;
             continue;

@@ -32,7 +32,7 @@ interface TokenizerLike {
     options: Record<string, unknown>,
   ): string;
   (text: string, options?: Record<string, unknown>): {
-    input_ids: { dims: number[] };
+    input_ids: { dims: number[]; data?: ArrayLike<bigint | number> };
     [key: string]: unknown;
   };
   decode(ids: unknown, options?: Record<string, unknown>): string;
@@ -46,6 +46,12 @@ interface TensorLike {
 
 interface CausalLmLike extends PatchableQwen35Model {
   generate(options: Record<string, unknown>): Promise<TensorLike>;
+  forward?: (inputs: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  prepare_inputs_for_generation?: (
+    allIds: unknown,
+    modelInputs: Record<string, unknown>,
+    genCfg: Record<string, unknown>,
+  ) => Record<string, unknown>;
   dispose?: () => Promise<void>;
 }
 
@@ -62,20 +68,20 @@ function enqueue(task: () => Promise<void>): void {
   chain = chain.then(task, task);
 }
 
-async function detectWebGpuF16Available(): Promise<boolean> {
+async function detectWebGpuAvailable(): Promise<boolean> {
   if (typeof navigator === "undefined" || !("gpu" in navigator)) {
     return false;
   }
   try {
     const gpu = (navigator as {
       gpu?: {
-        requestAdapter?: () => Promise<{ features?: { has?: (feature: string) => boolean } } | null>;
+        requestAdapter?: () => Promise<unknown | null>;
       };
     }).gpu;
     if (!gpu?.requestAdapter) return false;
+    // q4 uses FP32 activations with 4-bit weights and does not require shader-f16.
     const adapter = await gpu.requestAdapter();
-    // q4f16 graphs require WebGPU shader-f16 (e.g. GatherBlockQuantized); fall back to WASM otherwise.
-    return Boolean(adapter && adapter.features?.has?.("shader-f16"));
+    return Boolean(adapter);
   } catch {
     return false;
   }
@@ -127,10 +133,10 @@ async function ensureLoaded(modelId: string): Promise<void> {
         progress_callback: onProgress,
       })) as unknown as TokenizerLike;
 
-      const hasWebGpuF16 = await detectWebGpuF16Available();
+      const hasWebGpu = await detectWebGpuAvailable();
       let loadedModel: CausalLmLike;
-      if (hasWebGpuF16) {
-        onProgress({ status: "loading", file: "WebGPU q4f16 init" });
+      if (hasWebGpu) {
+        onProgress({ status: "loading", file: `WebGPU ${STUDENT_QUANTIZATION} init` });
         try {
           loadedModel = (await AutoModelForCausalLM.from_pretrained(trimmed, {
             dtype: STUDENT_QUANTIZATION,
@@ -139,7 +145,7 @@ async function ensureLoaded(modelId: string): Promise<void> {
           })) as unknown as CausalLmLike;
           activeBackend = "WebGPU";
         } catch {
-          onProgress({ status: "loading", file: "WASM q4f16 fallback" });
+          onProgress({ status: "loading", file: `WASM ${STUDENT_QUANTIZATION} fallback` });
           loadedModel = (await AutoModelForCausalLM.from_pretrained(trimmed, {
             dtype: STUDENT_QUANTIZATION,
             device: "wasm",
@@ -148,7 +154,7 @@ async function ensureLoaded(modelId: string): Promise<void> {
           activeBackend = "WASM";
         }
       } else {
-        onProgress({ status: "loading", file: "WASM q4f16 init" });
+        onProgress({ status: "loading", file: `WASM ${STUDENT_QUANTIZATION} init` });
         loadedModel = (await AutoModelForCausalLM.from_pretrained(trimmed, {
           dtype: STUDENT_QUANTIZATION,
           device: "wasm",
@@ -165,12 +171,6 @@ async function ensureLoaded(modelId: string): Promise<void> {
       model = loadedModel;
     } catch (err) {
       await disposeActive();
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      if (rawMsg.includes("GatherBlockQuantized")) {
-        throw new Error(
-          `q4f16 ONNX requires a WebGPU GPU with shader-f16 support in Chrome (not available in SwiftShader/WASM): ${rawMsg}`,
-        );
-      }
       throw err;
     }
   })();
@@ -241,6 +241,115 @@ workerSelf.onmessage = (event: MessageEvent<StudentMainToWorkerMessage>) => {
         const spokenText = cleanStudentOutput(decoded);
         const latencyMs = Math.round(performance.now() - started);
 
+        const tokenIds = Array.isArray(firstRow) ? firstRow.map((x) => Number(x)) : [];
+        const promptData = encoded.input_ids.data;
+        const promptTailIds: number[] = [];
+        if (promptData && promptData.length > 0) {
+          const start = Math.max(0, promptData.length - 8);
+          for (let i = start; i < promptData.length; i += 1) {
+            promptTailIds.push(Number(promptData[i]));
+          }
+        }
+        let rawWithSpecial = "";
+        if (tokenIds.length > 0) {
+          try {
+            rawWithSpecial = tokenizer.decode(tokenIds.slice(0, 60), {
+              skip_special_tokens: false,
+            });
+          } catch (decodeErr) {
+            rawWithSpecial = `(decode error: ${decodeErr instanceof Error ? decodeErr.message : String(decodeErr)})`;
+          }
+        }
+
+        const diagnostics: StudentRewriteDiagnostics = {
+          firstTokenIds: tokenIds.slice(0, 24),
+          uniqueTokenCount: new Set(tokenIds).size,
+          rawWithSpecial,
+          promptTailIds,
+        };
+
+        if (!spokenText && typeof model.forward === "function") {
+          try {
+            const probeInputs: Record<string, unknown> = { ...encoded };
+            const allIds = promptData ? [Array.from(promptData)] : [[]];
+            const prepared =
+              typeof model.prepare_inputs_for_generation === "function"
+                ? model.prepare_inputs_for_generation(allIds, probeInputs, {})
+                : probeInputs;
+            const out = await model.forward(prepared);
+            const rawLogits = out.logits as
+              | {
+                  slice?: (a: null, b: number, c: null) => {
+                    to: (dtype: string) => { data?: ArrayLike<number> };
+                  };
+                }
+              | undefined;
+            if (rawLogits && typeof rawLogits.slice === "function") {
+              const lastLogits = rawLogits.slice(null, -1, null).to("float32");
+              const data = lastLogits.data;
+              if (data && data.length > 0) {
+                let nanCount = 0;
+                let infCount = 0;
+                let zeroCount = 0;
+                let minVal = Infinity;
+                let maxVal = -Infinity;
+                const top5: Array<{ id: number; score: number }> = [];
+                for (let i = 0; i < data.length; i += 1) {
+                  const v = Number(data[i]);
+                  if (Number.isNaN(v)) {
+                    nanCount += 1;
+                    continue;
+                  }
+                  if (!Number.isFinite(v)) {
+                    infCount += 1;
+                    continue;
+                  }
+                  if (v === 0) zeroCount += 1;
+                  if (v < minVal) minVal = v;
+                  if (v > maxVal) maxVal = v;
+                  if (top5.length < 5 || v > top5[top5.length - 1].score) {
+                    top5.push({ id: i, score: v });
+                    top5.sort((a, b) => b.score - a.score);
+                    if (top5.length > 5) top5.pop();
+                  }
+                }
+                const fmtNum = (n: number): string =>
+                  Number.isFinite(n) ? n.toFixed(3) : String(n);
+                const topStr = top5
+                  .map(({ id, score }) => {
+                    let tokText = "?";
+                    try {
+                      tokText = tokenizer!.decode([id], { skip_special_tokens: false });
+                    } catch {
+                      tokText = "?";
+                    }
+                    return `${id}=${JSON.stringify(tokText)}:${fmtNum(score)}`;
+                  })
+                  .join(", ");
+                diagnostics.prefillLogitSummary =
+                  `logits(len=${data.length}, nan=${nanCount}, inf=${infCount}, zero=${zeroCount}, ` +
+                  `min=${fmtNum(minVal)}, max=${fmtNum(maxVal)}) top5: [${topStr}]`;
+              } else {
+                diagnostics.prefillLogitSummary = "logits data empty";
+              }
+            } else {
+              diagnostics.prefillLogitSummary = "forward() returned no sliceable logits";
+            }
+            for (const val of Object.values(out)) {
+              const maybeTensor = val as { location?: string; dispose?: () => void } | undefined;
+              if (maybeTensor?.location === "gpu-buffer" && typeof maybeTensor.dispose === "function") {
+                try {
+                  maybeTensor.dispose();
+                } catch {
+                  // Best-effort cleanup for probe tensors.
+                }
+              }
+            }
+          } catch (probeErr) {
+            diagnostics.prefillLogitSummary = `probe error: ${probeErr instanceof Error ? probeErr.message : String(probeErr)}`;
+          }
+        }
+
         workerSelf.postMessage({
           type: "rewritten",
           requestId: msg.requestId,
@@ -250,6 +359,7 @@ workerSelf.onmessage = (event: MessageEvent<StudentMainToWorkerMessage>) => {
           inputTokens,
           outputTokens,
           backend: activeBackend,
+          diagnostics,
         });
       } catch (err) {
         workerSelf.postMessage({

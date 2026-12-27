@@ -6,6 +6,14 @@ export interface StudentProgressEvent {
   total?: number;
 }
 
+export interface StudentRewriteDiagnostics {
+  firstTokenIds: number[];
+  uniqueTokenCount: number;
+  rawWithSpecial: string;
+  promptTailIds: number[];
+  prefillLogitSummary?: string;
+}
+
 export type StudentMainToWorkerMessage =
   | {
       type: "init";
@@ -45,6 +53,7 @@ export type StudentWorkerToMainMessage =
       inputTokens: number;
       outputTokens: number;
       backend: string;
+      diagnostics?: StudentRewriteDiagnostics;
     }
   | {
       type: "error";

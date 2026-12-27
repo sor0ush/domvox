@@ -2,7 +2,7 @@ import type { BlockKind, ReadingMode, SegmentBlock } from "../../../../contracts
 
 export const DEFAULT_STUDENT_MODEL_ID = "Sor0ush/domvox-qwen3.5-0.8b-onnx";
 export const STUDENT_PROMPT_URI = "prompts:/student-system-prompt/1";
-export const STUDENT_QUANTIZATION = "q4f16";
+export const STUDENT_QUANTIZATION = "q4";
 export const STUDENT_EOS_TOKEN_IDS = [248044, 248046] as const;
 export const STUDENT_MODEL_STORAGE_KEY = "domvox.studentModelId.v1";
 

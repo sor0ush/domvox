@@ -1,9 +1,10 @@
 import type { ReadingMode, SegmentBlock } from "../../../../contracts/schema.ts";
 import { checkStudentOutputGuardrail, type StudentGuardrailResult } from "./guardrail.ts";
-import { formatStudentUserPrompt, isStructuredRewriteKind } from "./prompt.ts";
+import { STUDENT_QUANTIZATION, formatStudentUserPrompt, isStructuredRewriteKind } from "./prompt.ts";
 import type {
   StudentMainToWorkerMessage,
   StudentProgressEvent,
+  StudentRewriteDiagnostics,
   StudentWorkerToMainMessage,
 } from "./protocol.ts";
 
@@ -21,6 +22,7 @@ export interface CachedRewriteEntry {
   inputTokens: number;
   outputTokens: number;
   backend: string;
+  diagnostics?: StudentRewriteDiagnostics;
 }
 
 interface PendingRewriteJob {
@@ -178,7 +180,7 @@ export class StudentOnnxManager {
           const pct =
             typeof msg.event.progress === "number" ? ` ${Math.round(msg.event.progress)}%` : "";
           const fileLabel = msg.event.file ? ` · ${msg.event.file.split("/").pop()}` : "";
-          this.setState("loading", `Loading q4f16${pct}${fileLabel}`.trim());
+          this.setState("loading", `Loading ${STUDENT_QUANTIZATION}${pct}${fileLabel}`.trim());
         }
         return;
       }
@@ -246,7 +248,7 @@ export class StudentOnnxManager {
       throw err;
     }
     if (this.state === "ready") return;
-    this.setState("loading", "Initializing Student ONNX q4f16…");
+    this.setState("loading", `Initializing Student ONNX ${STUDENT_QUANTIZATION}…`);
     try {
       await this.postRpc({
         type: "init",
@@ -265,6 +267,7 @@ export class StudentOnnxManager {
     readingMode: ReadingMode,
     baselineSpokenText: string,
     priority: "high" | "prefetch" = "high",
+    force = false,
   ): Promise<CachedRewriteEntry> {
     if (!this.modelId) {
       return Promise.reject(
@@ -272,12 +275,16 @@ export class StudentOnnxManager {
       );
     }
     const key = buildRewriteCacheKey(this.modelId, segment.segment_id, readingMode, segment.raw_html);
-    const existing = this.cache.get(segment.segment_id);
-    if (existing && existing.key === key) {
-      const status: SegmentRewriteStatus = existing.usedFallback ? "fallback" : "ready";
-      this.statuses.set(segment.segment_id, status);
-      this.callbacks.onSegmentStatus?.(segment.segment_id, status, existing);
-      return Promise.resolve(existing);
+    if (force) {
+      this.cache.delete(segment.segment_id);
+    } else {
+      const existing = this.cache.get(segment.segment_id);
+      if (existing && existing.key === key) {
+        const status: SegmentRewriteStatus = existing.usedFallback ? "fallback" : "ready";
+        this.statuses.set(segment.segment_id, status);
+        this.callbacks.onSegmentStatus?.(segment.segment_id, status, existing);
+        return Promise.resolve(existing);
+      }
     }
 
     const inFlight = this.inFlightByKey.get(key);
@@ -333,7 +340,7 @@ export class StudentOnnxManager {
     this.statuses.set(job.segment.segment_id, "rewriting");
     this.callbacks.onSegmentStatus?.(job.segment.segment_id, "rewriting");
     if (this.state === "unloaded") {
-      this.setState("loading", "Loading Student ONNX q4f16…");
+      this.setState("loading", `Loading Student ONNX ${STUDENT_QUANTIZATION}…`);
     }
 
     const userPrompt = formatStudentUserPrompt(job.segment, job.readingMode);
@@ -355,6 +362,17 @@ export class StudentOnnxManager {
           job.readingMode,
           job.segment.kind,
         );
+        console.info("[domvox student]", {
+          segmentId: job.segment.segment_id,
+          backend: msg.backend,
+          latencyMs: msg.latencyMs,
+          inputTokens: msg.inputTokens,
+          outputTokens: msg.outputTokens,
+          passed: guardrail.passed,
+          reason: guardrail.reason,
+          rawStudentText: msg.spokenText,
+          diagnostics: msg.diagnostics,
+        });
         const usedFallback = !guardrail.passed;
         const entry: CachedRewriteEntry = {
           key: job.key,
@@ -367,6 +385,7 @@ export class StudentOnnxManager {
           inputTokens: msg.inputTokens,
           outputTokens: msg.outputTokens,
           backend: msg.backend,
+          diagnostics: msg.diagnostics,
         };
         if (this.state !== "ready") {
           this.setState("ready", `Student ONNX Ready · ${msg.backend}`);
@@ -381,7 +400,7 @@ export class StudentOnnxManager {
       .catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
         if (this.state === "loading") {
-          this.setState("error", message.includes("shader-f16") ? "WebGPU shader-f16 required" : message);
+          this.setState("error", message);
         }
         this.statuses.set(job.segment.segment_id, "error");
         this.errors.set(job.segment.segment_id, message);

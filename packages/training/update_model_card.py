@@ -4,8 +4,8 @@ Also patches:
 - `generation_config.json` (both <|endoftext|> and <|im_end|> stop tokens)
 - `tokenizer_config.json` (embeds `chat_template` so `@huggingface/transformers@^4.3.2`
   can call `tokenizer.apply_chat_template(..., { enable_thinking: false })` directly)
-- `onnx/model_q4f16.onnx` (resolves symbolic `kv_cache_dim` to concrete `head_dim=256`
-  so Transformers.js v4 allocates valid `past_key_values` tensors for WebGPU GQA)
+- `onnx/model_q4f16.onnx` (only if still present on `main`, resolving symbolic
+  `kv_cache_dim` to concrete `head_dim=256`)
 
 Credential isolation:
 - Uses packages/eval_pipeline/clients.py::get_hub_api() (HF_HUB_TOKEN only).
@@ -111,6 +111,7 @@ def render_model_card(
     train_result: dict[str, Any],
     benchmark_report: dict[str, Any],
     *,
+    webgpu_export_result: dict[str, Any] | None = None,
     namespace: str = DEFAULT_HF_NAMESPACE,
     model_repo_name: str = DEFAULT_MODEL_REPO_NAME,
     dataset_repo_name: str = DEFAULT_DATASET_REPO_NAME,
@@ -121,6 +122,12 @@ def render_model_card(
     dataset_repo_id = f"{resolved_ns}/{dataset_repo_name}"
     train_meta = train_result["train"]
     export_meta = train_result["export"]
+    bundle_mb = (
+        webgpu_export_result["total_mb"]
+        if webgpu_export_result and "total_mb" in webgpu_export_result
+        else export_meta["total_mb"]
+    )
+    bundle_quant = "q4" if webgpu_export_result else export_meta["quantization"]
     summaries = benchmark_report["summaries"]
     backends = benchmark_report["backends"]
     paired = benchmark_report["paired_comparisons"]
@@ -130,7 +137,7 @@ def render_model_card(
     labels = {
         "naive_js": "`naive_js`",
         "base_qwen3.5_0.8b": "`base_qwen3.5_0.8b`",
-        "finetuned_onnx": "**`finetuned_onnx` (`q4f16`)**",
+        "finetuned_onnx": "**`finetuned_onnx` (`q4f16` CUDA eval)**",
         "teacher_frontier": "`teacher_frontier` (`zai-org/GLM-5.4`)",
     }
 
@@ -181,17 +188,18 @@ def render_model_card(
         "tags:\n"
         "  - domvox\n"
         "  - onnx\n"
-        "  - q4f16\n"
+        "  - q4\n"
         "  - webgpu\n"
+        "  - wasm\n"
         "  - table-to-speech\n"
         "  - math-to-speech\n"
         "---\n\n"
         f"# domvox Qwen3.5-0.8B ONNX (`{model_repo_id}`)\n\n"
-        f"4-bit (`{export_meta['quantization']}`) text-only `Qwen/Qwen3.5-0.8B` fine-tuned with LoRA SFT "
+        f"4-bit (`{bundle_quant}`, ONNX-OPT split graph) `Qwen/Qwen3.5-0.8B` fine-tuned with LoRA SFT "
         f"(completion-only loss, `enable_thinking=False`) on `{dataset_repo_id}` for 100% "
         "browser-runnable layout-aware Read-Aloud narration of HTML tables and KaTeX/MathML formulas.\n\n"
         "## Training & Export Summary\n\n"
-        f"- **Base model:** `{train_meta['base_model']}` (text-only `qwen3_5_text` backbone, no vision tower)\n"
+        f"- **Base model:** `{train_meta['base_model']}` (text-only `qwen3_5` causal LM loading, no vision tower)\n"
         f"- **Dataset:** `{dataset_repo_id}` (multi-teacher verified SFT positives: "
         "`Qwen/Qwen4-35B-A3B`, `google/gemma-4-31B-it`, `openai/gpt-oss-120b`, `zai-org/GLM-5.3-Flash`)\n"
         f"- **Training / validation rows:** `{train_meta['train_rows']}` / `{train_meta['val_rows']}` "
@@ -200,9 +208,12 @@ def render_model_card(
         f"`lr={train_meta['learning_rate']}`, LoRA `r={train_meta['lora_r']}` / `alpha={train_meta['lora_alpha']}` "
         f"across all {len(train_meta['lora_target_modules'])} hybrid Qwen3.5 projections\n"
         f"- **Loss:** `train_loss={train_meta['train_loss']}`, `eval_loss={train_meta['eval_loss']}`\n"
-        f"- **ONNX bundle:** `{export_meta['total_mb']} MB` (`< {export_meta['max_size_mb']} MB` browser cap; "
-        f"`onnx/model_{export_meta['quantization']}.onnx` + `.onnx_data`)\n"
-        "- **LoRA adapter archive:** stored on branch `lora-adapter`\n\n"
+        f"- **Browser ONNX bundle (`main`):** `{bundle_mb} MB` (`< {export_meta['max_size_mb']} MB` browser cap; "
+        "`onnx/embed_tokens_q4.onnx{,_data}` + `onnx/decoder_model_merged_q4.onnx{,_data}`, "
+        "built by transplanting all 150 merged LoRA `MatMulNBits` matrices into "
+        "`onnx-community/Qwen3.5-0.8B-ONNX-OPT` `q4`)\n"
+        "- **Archived branches:** `lora-adapter` (PEFT adapter) and `ort-genai-q4f16` (previous "
+        f"`{export_meta['quantization']}` single-graph checkpoint used in the `T-19` CUDA evaluation)\n\n"
         f"## Held-Out 4-Way Benchmark (`T-19`, `n = {n}` Frozen Test Rows)\n\n"
         "Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygiene`, `length_budget`) "
         f"and the calibrated cross-family MLflow 3 `spoken_clarity` Judge (`{benchmark_report['judge_model']}`, "
@@ -243,16 +254,15 @@ def render_model_card(
         "|---|---:|---:|---:|---:|\n"
         + "\n".join(cohort_rows)
         + "\n\n"
-        "## Browser Usage (Transformers.js v4 WebGPU)\n\n"
-        "> **Runtime notes:** Requires `onnxruntime-web >= 1.33.0-dev.20261112-74f861c52` "
-        "(for ORT 1.32 packed-QKV `GatedDeltaNet`) and a WebGPU device advertising `shader-f16` "
-        "(Apple Silicon, NVIDIA, AMD, modern Intel Arc; software SwiftShader / WASM builds lack the "
-        "`GatherBlockQuantized` fp16 kernel). `onnx/model_q4f16.onnx` ships with concrete KV cache "
-        "`head_dim = 256` (avoiding symbolic `kv_cache_dim` resolving to `0` in `GroupQueryAttention`). "
-        "On `@huggingface/transformers@4.3.2`, also set "
-        "`model.config.vision_config ??= { spatial_merge_size: 2 }` and override "
-        "`model._get_text_only_rope_index()` to fix the `mrope_position_deltas` sign bug "
-        "(`+ seqLen` instead of `- seqLen`; see `apps/workbench/src/llm/runtimePatch.ts`).\n\n"
+        "## Browser Usage (Transformers.js v4 WebGPU & WASM)\n\n"
+        "> **Runtime notes:** `main` ships the `q4` (FP32 activations, 4-bit asymmetric `MatMulNBits` weights) "
+        "`onnx-community/Qwen3.5-0.8B-ONNX-OPT` split graph (`embed_tokens_q4` + `decoder_model_merged_q4`), "
+        "which runs on **WebGPU (no `shader-f16` required) AND WASM CPU** and matches the live Hugging Face "
+        "`webml-community/Qwen3.5-WebGPU` Space. The `T-19` 4-way CUDA benchmark above evaluated the same merged "
+        "LoRA weights exported via `onnxruntime-genai` (archived on branch `ort-genai-q4f16`). "
+        "On `@huggingface/transformers@4.3.2`, override `model._get_text_only_rope_index()` to fix the "
+        "`mrope_position_deltas` sign bug (`+ seqLen` instead of `- seqLen`; see "
+        "`apps/workbench/src/llm/runtimePatch.ts`).\n\n"
         "```js\n"
         'import { AutoModelForCausalLM, AutoTokenizer, env } from "@huggingface/transformers";\n\n'
         "env.allowLocalModels = false;\n"
@@ -261,10 +271,9 @@ def render_model_card(
         f'const modelId = "{model_repo_id}";\n'
         "const tokenizer = await AutoTokenizer.from_pretrained(modelId);\n"
         "const model = await AutoModelForCausalLM.from_pretrained(modelId, {\n"
-        '  dtype: "q4f16",\n'
-        '  device: "webgpu",\n'
+        '  dtype: "q4",\n'
+        '  device: "webgpu", // or "wasm"\n'
         "});\n"
-        "model.config.vision_config ??= { spatial_merge_size: 2 };\n\n"
         "const prompt = tokenizer.apply_chat_template(messages, {\n"
         "  tokenize: false,\n"
         "  add_generation_prompt: true,\n"
@@ -310,6 +319,7 @@ def update_and_publish_model_card(
     *,
     train_result_path: Path | None = None,
     benchmark_report_path: Path | None = None,
+    webgpu_export_result_path: Path | None = None,
     output_path: Path | None = None,
     namespace: str = DEFAULT_HF_NAMESPACE,
     model_repo_name: str = DEFAULT_MODEL_REPO_NAME,
@@ -319,14 +329,21 @@ def update_and_publish_model_card(
 ) -> dict[str, Any]:
     resolved_train = train_result_path or (REPO_ROOT / "artifacts" / "t17_hf_job_result.json")
     resolved_bench = benchmark_report_path or (REPO_ROOT / "artifacts" / "t19_benchmark_report.json")
+    resolved_webgpu = webgpu_export_result_path or (REPO_ROOT / "artifacts" / "t20_webgpu_q4_export_result.json")
     resolved_out = output_path or (REPO_ROOT / "docs" / "model_card.md")
 
     train_result = json.loads(resolved_train.read_text(encoding="utf-8"))
     benchmark_report = json.loads(resolved_bench.read_text(encoding="utf-8"))
+    webgpu_export_result = (
+        json.loads(resolved_webgpu.read_text(encoding="utf-8"))
+        if resolved_webgpu.is_file()
+        else None
+    )
     resolved_namespace = namespace.strip() or DEFAULT_HF_NAMESPACE
     markdown = render_model_card(
         train_result,
         benchmark_report,
+        webgpu_export_result=webgpu_export_result,
         namespace=resolved_namespace,
         model_repo_name=model_repo_name,
         dataset_repo_name=dataset_repo_name,
@@ -355,6 +372,7 @@ def update_and_publish_model_card(
         hub_markdown = render_model_card(
             train_result,
             benchmark_report,
+            webgpu_export_result=webgpu_export_result,
             namespace=resolved_namespace,
             model_repo_name=model_repo_name,
             dataset_repo_name=dataset_repo_name,
@@ -363,6 +381,7 @@ def update_and_publish_model_card(
             markdown = hub_markdown
             _write_text_atomic(markdown, resolved_out)
 
+        remote_files = set(api.list_repo_files(repo_id=model_repo_id, repo_type="model"))
         cfg_path = Path(
             hf_hub_download(
                 repo_id=model_repo_id,
@@ -387,28 +406,30 @@ def update_and_publish_model_card(
                 token=hf_hub_token,
             )
         )
-        tpl_path = Path(
-            hf_hub_download(
-                repo_id=model_repo_id,
-                filename="chat_template.jinja",
-                repo_type="model",
-                token=hf_hub_token,
+        tpl_path = (
+            Path(
+                hf_hub_download(
+                    repo_id=model_repo_id,
+                    filename="chat_template.jinja",
+                    repo_type="model",
+                    token=hf_hub_token,
+                )
             )
-        )
-        onnx_path = Path(
-            hf_hub_download(
-                repo_id=model_repo_id,
-                filename="onnx/model_q4f16.onnx",
-                repo_type="model",
-                token=hf_hub_token,
-            )
+            if "chat_template.jinja" in remote_files
+            else None
         )
         model_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-        head_dim = int(model_cfg.get("head_dim") or 256)
+        head_dim = int((model_cfg.get("text_config") or {}).get("head_dim") or model_cfg.get("head_dim") or 256)
+        tok_cfg_raw = json.loads(tok_path.read_text(encoding="utf-8"))
+        chat_tpl_text = (
+            tpl_path.read_text(encoding="utf-8")
+            if tpl_path is not None
+            else str(tok_cfg_raw.get("chat_template") or "")
+        )
         gen_cfg, tok_cfg = patch_transformers_js_configs(
             json.loads(gen_path.read_text(encoding="utf-8")),
-            json.loads(tok_path.read_text(encoding="utf-8")),
-            tpl_path.read_text(encoding="utf-8"),
+            tok_cfg_raw,
+            chat_tpl_text,
         )
 
         with tempfile.TemporaryDirectory(prefix="domvox_mcard_") as tmp_dir_str:
@@ -442,26 +463,34 @@ def update_and_publish_model_card(
                 "t19_benchmark_report.json",
             ]
 
-            patched_onnx_tmp = tmp_dir / "model_q4f16.onnx"
-            patched_onnx_kv_dims = patch_onnx_kv_cache_dim_file(
-                onnx_path, patched_onnx_tmp, head_dim=head_dim
-            )
-            if patched_onnx_kv_dims > 0:
-                operations.append(
-                    CommitOperationAdd(
-                        path_in_repo="onnx/model_q4f16.onnx",
-                        path_or_fileobj=str(patched_onnx_tmp),
+            if "onnx/model_q4f16.onnx" in remote_files:
+                onnx_path = Path(
+                    hf_hub_download(
+                        repo_id=model_repo_id,
+                        filename="onnx/model_q4f16.onnx",
+                        repo_type="model",
+                        token=hf_hub_token,
                     )
                 )
-                uploaded_files.append("onnx/model_q4f16.onnx")
+                patched_onnx_tmp = tmp_dir / "model_q4f16.onnx"
+                patched_onnx_kv_dims = patch_onnx_kv_cache_dim_file(
+                    onnx_path, patched_onnx_tmp, head_dim=head_dim
+                )
+                if patched_onnx_kv_dims > 0:
+                    operations.append(
+                        CommitOperationAdd(
+                            path_in_repo="onnx/model_q4f16.onnx",
+                            path_or_fileobj=str(patched_onnx_tmp),
+                        )
+                    )
+                    uploaded_files.append("onnx/model_q4f16.onnx")
 
             api.create_commit(
                 repo_id=model_repo_id,
                 repo_type="model",
                 operations=operations,
                 commit_message=(
-                    "[T-20] Update model card with public HF repo ID, fix "
-                    "Transformers.js eos/chat_template, and resolve kv_cache_dim=256"
+                    "[T-20] Update model card for WebGPU/WASM q4 ONNX-OPT bundle"
                 ),
             )
 

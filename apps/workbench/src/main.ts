@@ -202,7 +202,7 @@ app.innerHTML = `
         <span class="brand-sub">Read-Aloud Workbench</span>
         <span id="bridge-pill" class="status-pill warn">Loading samples…</span>
         <span id="student-pill" class="status-pill">Student ONNX Unset</span>
-        <span class="control-field" title="Hugging Face repo ID for the quantized q4f16 student model">
+        <span class="control-field" title="Hugging Face repo ID for the quantized q4 student model">
           <label for="input-student-model">Student</label>
           <input id="input-student-model" class="student-model-input" type="text" placeholder="Sor0ush/domvox-qwen3.5-0.8b-onnx" aria-label="Student ONNX Hub repo ID" />
         </span>
@@ -695,6 +695,89 @@ function updateCardRewriteBadge(
   badge.style.display = "inline-flex";
 }
 
+function renderFallbackDiagnostics(
+  card: HTMLElement,
+  seg: SegmentBlock,
+  entry: CachedRewriteEntry | null,
+): void {
+  const box = card.querySelector<HTMLDivElement>("[data-fallback-box]");
+  if (!box) return;
+  if (scriptSource !== "student" || !entry || !entry.usedFallback) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+
+  box.style.display = "block";
+  box.innerHTML = "";
+
+  const header = document.createElement("div");
+  header.className = "fallback-header";
+
+  const msg = document.createElement("span");
+  msg.textContent =
+    `Student ONNX guardrail fallback: ${entry.guardrail.reason} ` +
+    `(${entry.outputTokens} tok · ${(entry.latencyMs / 1000).toFixed(1)}s · ${entry.backend})`;
+  header.appendChild(msg);
+
+  const overrideBtn = document.createElement("button");
+  overrideBtn.type = "button";
+  overrideBtn.className = "btn btn-sm";
+  overrideBtn.textContent = "Use Student output anyway";
+  overrideBtn.disabled = !entry.rawStudentText.trim();
+  overrideBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const rawText = entry.rawStudentText.trim();
+    if (!rawText) return;
+    spokenTextBySegId.set(seg.segment_id, rawText);
+    const textEl = card.querySelector<HTMLParagraphElement>("[data-spoken-text]");
+    if (textEl) textEl.textContent = rawText;
+    const srcPill = card.querySelector<HTMLSpanElement>("[data-source-badge]");
+    if (srcPill) {
+      srcPill.textContent = "Student ONNX · override";
+      srcPill.className = "status-pill student";
+      srcPill.title = STUDENT_PROMPT_URI;
+    }
+    const existingTrace = tracesBySegId.get(seg.segment_id);
+    if (existingTrace) {
+      existingTrace.spoken_text = rawText;
+      existingTrace.lineage.label_source = "student_onnx";
+    }
+    ttsManager.invalidateSegment(seg.segment_id);
+    updateCachePill();
+    box.style.display = "none";
+    box.innerHTML = "";
+  });
+  header.appendChild(overrideBtn);
+  box.appendChild(header);
+
+  const details = document.createElement("details");
+  details.open = true;
+  const summary = document.createElement("summary");
+  summary.textContent = "Raw Student ONNX output";
+  details.appendChild(summary);
+
+  const pre = document.createElement("pre");
+  pre.className = "fallback-raw";
+  const lines = [entry.rawStudentText || "(empty output)"];
+  if (entry.diagnostics) {
+    const d = entry.diagnostics;
+    lines.push("");
+    lines.push("--- Diagnostics ---");
+    lines.push(
+      `firstTokenIds (${d.firstTokenIds.length}): [${d.firstTokenIds.join(", ")}] (unique: ${d.uniqueTokenCount})`,
+    );
+    lines.push(`rawWithSpecial: ${JSON.stringify(d.rawWithSpecial)}`);
+    lines.push(`promptTailIds: [${d.promptTailIds.join(", ")}]`);
+    if (d.prefillLogitSummary) {
+      lines.push(`prefill: ${d.prefillLogitSummary}`);
+    }
+  }
+  pre.textContent = lines.join("\n");
+  details.appendChild(pre);
+  box.appendChild(details);
+}
+
 function applyStudentRewriteToSegment(seg: SegmentBlock, entry: CachedRewriteEntry): void {
   if (editedSegIds.has(seg.segment_id)) return;
   const prevText = spokenTextBySegId.get(seg.segment_id);
@@ -748,6 +831,7 @@ function applyStudentRewriteToSegment(seg: SegmentBlock, entry: CachedRewriteEnt
       srcPill.className = `status-pill ${badge.isStudent ? "student" : badge.isTeacher ? "ok" : entry.usedFallback ? "warn" : ""}`;
       srcPill.title = trace.lineage.prompt_uri;
     }
+    renderFallbackDiagnostics(card, seg, entry);
   }
   if (prevText !== entry.spokenText) {
     ttsManager.invalidateSegment(seg.segment_id);
@@ -963,6 +1047,7 @@ function buildSegmentCard(seg: SegmentBlock, index: number): HTMLElement {
     </div>
     <div class="context-bar">${contextLines.join("")}</div>
     <p data-spoken-text class="spoken-text"></p>
+    <div data-fallback-box class="fallback-box"></div>
     <div data-edit-box class="edit-box">
       <textarea data-edit-textarea class="edit-textarea"></textarea>
       <div class="review-actions-row">
@@ -1013,6 +1098,7 @@ function buildSegmentCard(seg: SegmentBlock, index: number): HTMLElement {
 
   const spokenEl = card.querySelector<HTMLParagraphElement>("[data-spoken-text]")!;
   spokenEl.textContent = spokenText;
+  renderFallbackDiagnostics(card, seg, cachedRewrite);
 
   const editBox = card.querySelector<HTMLDivElement>("[data-edit-box]")!;
   const editTextarea = card.querySelector<HTMLTextAreaElement>("[data-edit-textarea]")!;
@@ -1130,7 +1216,7 @@ function buildSegmentCard(seg: SegmentBlock, index: number): HTMLElement {
       editedSegIds.delete(seg.segment_id);
       const baseline = baselineSpokenBySegId.get(seg.segment_id) ?? seg.plain_text;
       void studentManager
-        .rewriteSegment(seg, readingMode, baseline, "high")
+        .rewriteSegment(seg, readingMode, baseline, "high", true)
         .then((entry) => {
           applyStudentRewriteToSegment(seg, entry);
           if (entry.usedFallback) {
@@ -1698,7 +1784,7 @@ function setScriptSource(next: ScriptSource): void {
     const toastMsg =
       next === "student"
         ? studentManager.getModelId()
-          ? "Using in-browser Student ONNX (q4f16) for tables & math with JS fallback."
+          ? "Using in-browser Student ONNX (q4) for tables & math with JS fallback."
           : "Student ONNX selected — enter a Hub repo ID in the top bar and click Load Student."
         : next === "teacher"
           ? "Using Teacher Agent scripts where available."

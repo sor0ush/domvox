@@ -5,25 +5,26 @@ library_name: transformers.js
 tags:
   - domvox
   - onnx
-  - q4f16
+  - q4
   - webgpu
+  - wasm
   - table-to-speech
   - math-to-speech
 ---
 
 # domvox Qwen3.5-0.8B ONNX (`Sor0ush/domvox-qwen3.5-0.8b-onnx`)
 
-4-bit (`q4f16`) text-only `Qwen/Qwen3.5-0.8B` fine-tuned with LoRA SFT (completion-only loss, `enable_thinking=False`) on `Sor0ush/domvox-traces` for 100% browser-runnable layout-aware Read-Aloud narration of HTML tables and KaTeX/MathML formulas.
+4-bit (`q4`, ONNX-OPT split graph) `Qwen/Qwen3.5-0.8B` fine-tuned with LoRA SFT (completion-only loss, `enable_thinking=False`) on `Sor0ush/domvox-traces` for 100% browser-runnable layout-aware Read-Aloud narration of HTML tables and KaTeX/MathML formulas.
 
 ## Training & Export Summary
 
-- **Base model:** `Qwen/Qwen3.5-0.8B` (text-only `qwen3_5_text` backbone, no vision tower)
+- **Base model:** `Qwen/Qwen3.5-0.8B` (text-only `qwen3_5` causal LM loading, no vision tower)
 - **Dataset:** `Sor0ush/domvox-traces` (multi-teacher verified SFT positives: `Qwen/Qwen4-35B-A3B`, `google/gemma-4-31B-it`, `openai/gpt-oss-120b`, `zai-org/GLM-5.3-Flash`)
 - **Training / validation rows:** `1220` / `152` (doc-level split, zero doc leakage)
 - **Optimization:** `3.0` epochs (`228` steps), `lr=0.0002`, LoRA `r=16` / `alpha=32` across all 10 hybrid Qwen3.5 projections
 - **Loss:** `train_loss=0.41315`, `eval_loss=0.4661`
-- **ONNX bundle:** `512.43 MB` (`< 850.0 MB` browser cap; `onnx/model_q4f16.onnx` + `.onnx_data`)
-- **LoRA adapter archive:** stored on branch `lora-adapter`
+- **Browser ONNX bundle (`main`):** `667.14 MB` (`< 850.0 MB` browser cap; `onnx/embed_tokens_q4.onnx{,_data}` + `onnx/decoder_model_merged_q4.onnx{,_data}`, built by transplanting all 150 merged LoRA `MatMulNBits` matrices into `onnx-community/Qwen3.5-0.8B-ONNX-OPT` `q4`)
+- **Archived branches:** `lora-adapter` (PEFT adapter) and `ort-genai-q4f16` (previous `q4f16` single-graph checkpoint used in the `T-19` CUDA evaluation)
 
 ## Held-Out 4-Way Benchmark (`T-19`, `n = 185` Frozen Test Rows)
 
@@ -33,7 +34,7 @@ Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygie
 |---|---:|---:|---:|---:|---:|---:|
 | `naive_js` | 0.00% | 95.14% | 100.00% | 0.00% | 0.4 / 1.7 ms | $0.000 |
 | `base_qwen3.5_0.8b` | 18.38% | 47.03% | 96.22% | 16.22% | 4553.1 / 21221.9 ms | $0.000 |
-| **`finetuned_onnx` (`q4f16`)** | 68.65% | 89.73% | 100.00% | 65.95% | 1627.2 / 4767.4 ms | $0.000 |
+| **`finetuned_onnx` (`q4f16` CUDA eval)** | 68.65% | 89.73% | 100.00% | 65.95% | 1627.2 / 4767.4 ms | $0.000 |
 | `teacher_frontier` (`zai-org/GLM-5.4`) | 92.43% | 99.46% | 100.00% | 91.89% | 3102.1 / 9752.4 ms | $1.098 |
 
 *Total evaluation API cost:* `$2.549` (`$1.098` frontier generation + `$1.451` across 740 Judge verdicts).
@@ -59,9 +60,9 @@ Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygie
 | `generated_holdout` | 153 | 19.61% / 47.06% | **75.16% / 94.12%** | 94.77% / 99.35% |
 | `starter_holdout` | 32 | 12.50% / 46.88% | **37.50% / 68.75%** | 81.25% / 100.00% |
 
-## Browser Usage (Transformers.js v4 WebGPU)
+## Browser Usage (Transformers.js v4 WebGPU & WASM)
 
-> **Runtime notes:** Requires `onnxruntime-web >= 1.33.0-dev.20261112-74f861c52` (for ORT 1.32 packed-QKV `GatedDeltaNet`) and a WebGPU device advertising `shader-f16` (Apple Silicon, NVIDIA, AMD, modern Intel Arc; software SwiftShader / WASM builds lack the `GatherBlockQuantized` fp16 kernel). `onnx/model_q4f16.onnx` ships with concrete KV cache `head_dim = 256` (avoiding symbolic `kv_cache_dim` resolving to `0` in `GroupQueryAttention`). On `@huggingface/transformers@4.3.2`, also set `model.config.vision_config ??= { spatial_merge_size: 2 }` and override `model._get_text_only_rope_index()` to fix the `mrope_position_deltas` sign bug (`+ seqLen` instead of `- seqLen`; see `apps/workbench/src/llm/runtimePatch.ts`).
+> **Runtime notes:** `main` ships the `q4` (FP32 activations, 4-bit asymmetric `MatMulNBits` weights) `onnx-community/Qwen3.5-0.8B-ONNX-OPT` split graph (`embed_tokens_q4` + `decoder_model_merged_q4`), which runs on **WebGPU (no `shader-f16` required) AND WASM CPU** and matches the live Hugging Face `webml-community/Qwen3.5-WebGPU` Space. The `T-19` 4-way CUDA benchmark above evaluated the same merged LoRA weights exported via `onnxruntime-genai` (archived on branch `ort-genai-q4f16`). On `@huggingface/transformers@4.3.2`, override `model._get_text_only_rope_index()` to fix the `mrope_position_deltas` sign bug (`+ seqLen` instead of `- seqLen`; see `apps/workbench/src/llm/runtimePatch.ts`).
 
 ```js
 import { AutoModelForCausalLM, AutoTokenizer, env } from "@huggingface/transformers";
@@ -73,11 +74,9 @@ if (env.backends?.onnx?.wasm) env.backends.onnx.wasm.proxy = false;
 const modelId = "Sor0ush/domvox-qwen3.5-0.8b-onnx";
 const tokenizer = await AutoTokenizer.from_pretrained(modelId);
 const model = await AutoModelForCausalLM.from_pretrained(modelId, {
-  dtype: "q4f16",
-  device: "webgpu",
+  dtype: "q4",
+  device: "webgpu", // or "wasm"
 });
-model.config.vision_config ??= { spatial_merge_size: 2 };
-
 const prompt = tokenizer.apply_chat_template(messages, {
   tokenize: false,
   add_generation_prompt: true,

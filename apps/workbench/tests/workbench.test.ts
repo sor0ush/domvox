@@ -33,7 +33,7 @@ import {
   formatStudentUserPrompt,
   renderQwen35ChatPrompt,
 } from "../src/llm/prompt.ts";
-import { patchQwen35Runtime } from "../src/llm/runtimePatch.ts";
+import { patchQwen35Runtime, type PatchableQwen35Model } from "../src/llm/runtimePatch.ts";
 import {
   buildRewriteCacheKey,
   computeStudentLookaheadIndices,
@@ -492,7 +492,7 @@ describe("Bridge trace overlay matcher", () => {
       "student_onnx",
     );
     expect(formatTraceSourceBadge(studentTrace)).toEqual({
-      label: "Student ONNX · q4f16",
+      label: "Student ONNX · q4",
       isTeacher: false,
       isStudent: true,
     });
@@ -535,13 +535,13 @@ describe("Student ONNX prompt, guardrail, and look-ahead helpers", () => {
     expect(cleanStudentOutput('  "Tier\u2011one costs\u00a0$29."  ')).toBe("Tier-one costs $29.");
     expect(DEFAULT_STUDENT_MODEL_ID).toBe("Sor0ush/domvox-qwen3.5-0.8b-onnx");
     expect(buildSafeStudentArtifactId("Sor0ush/domvox-qwen3.5-0.8b-onnx")).toBe(
-      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4f16",
+      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4",
     );
     expect(buildSafeStudentArtifactId("")).toBe(
-      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4f16",
+      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4",
     );
     expect(buildSafeStudentArtifactId("/Sor0ush/domvox-qwen3.5-0.8b-onnx/")).toBe(
-      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4f16",
+      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4",
     );
   });
 
@@ -597,6 +597,22 @@ describe("Student ONNX prompt, guardrail, and look-ahead helpers", () => {
     expect(badUnit.passed).toBe(false);
     expect(badUnit.missingUnits).toContain("currency:USD");
     expect(badUnit.missingUnits).toContain("percent");
+  });
+
+  test("parses multi-digit decimal words and 'a <scale>' phrases in guardrail", () => {
+    const html =
+      "<table><tr><td>Uptime</td><td>99.95%</td></tr>" +
+      "<tr><td>Calls</td><td>1,000,000</td></tr>" +
+      "<tr><td>Cap</td><td>1,000</td></tr>" +
+      "<tr><td>Price</td><td>$149</td></tr></table>";
+    const res = checkStudentOutputGuardrail(
+      html,
+      "Here is the table: uptime is ninety-nine point ninety-five percent, calls are a million, cap is a thousand, and price is a hundred forty-nine dollars.",
+      "detailed",
+      "table",
+    );
+    expect(res.passed).toBe(true);
+    expect(res.missingNumbers).toEqual([]);
   });
 
   test("computes structured look-ahead indices and rewrite cache keys", () => {
@@ -739,5 +755,28 @@ describe("Student ONNX prompt, guardrail, and look-ahead helpers", () => {
     ]);
     expect(deltasNoMask.dims).toEqual([2, 1]);
     expect(Array.from(deltasNoMask.data)).toEqual([0n, 0n]);
+
+    // 4. Nested text_config (qwen3_5 OPT config.json layout) resolves headDim & numKvHeads
+    const optModel: PatchableQwen35Model = {
+      config: {
+        text_config: { head_dim: 256, num_key_value_heads: 2 },
+        vision_config: { spatial_merge_size: 2 },
+      },
+      sessions: {
+        decoder_model_merged: {
+          inputMetadata: [
+            { name: "past_key_values.3.key", shape: ["batch_size", 2, "past_seq", "kv_cache_dim"] },
+          ],
+        },
+      },
+    };
+    const optSummary = patchQwen35Runtime(optModel, (dtype, data, dims) => ({ dtype, data, dims }));
+    expect(optSummary).toEqual({ patchedInputs: 1, headDim: 256, numKvHeads: 2 });
+    expect(optModel.sessions?.decoder_model_merged?.inputMetadata?.[0]?.shape).toEqual([
+      "batch_size",
+      2,
+      "past_seq",
+      256,
+    ]);
   });
 });

@@ -16,6 +16,10 @@ export interface PatchableQwen35Model {
   config?: {
     head_dim?: number;
     num_key_value_heads?: number;
+    text_config?: {
+      head_dim?: number;
+      num_key_value_heads?: number;
+    };
     vision_config?: { spatial_merge_size?: number };
   };
   sessions?: Record<string, OrtSessionLike | undefined>;
@@ -39,7 +43,7 @@ export type Int64TensorFactory<TTensor = unknown> = (
 
 /**
  * Apply runtime compatibility patches for `@huggingface/transformers@4.3.2`
- * running text-only `qwen3_5_text` `q4f16` ONNX graphs in WebGPU/Browser Cache:
+ * running text-only `qwen3_5` / `qwen3_5_text` `q4` ONNX graphs in WebGPU/WASM:
  * 1. Populate `config.vision_config.spatial_merge_size` (read unconditionally by `get_rope_index()`).
  * 2. Resolve symbolic `kv_cache_dim` / `head_dim` (and missing `num_key_value_heads`)
  *    in-place on `session.inputMetadata` for `past_key_values.*` tensors so stale
@@ -57,9 +61,10 @@ export function patchQwen35Runtime<TTensor>(
     cfg.vision_config = { spatial_merge_size: 2 };
   }
 
-  const headDim = Number(cfg?.head_dim) > 0 ? Number(cfg?.head_dim) : 256;
-  const numKvHeads =
-    Number(cfg?.num_key_value_heads) > 0 ? Number(cfg?.num_key_value_heads) : 2;
+  const rawHeadDim = Number(cfg?.text_config?.head_dim ?? cfg?.head_dim);
+  const headDim = rawHeadDim > 0 ? rawHeadDim : 256;
+  const rawKvHeads = Number(cfg?.text_config?.num_key_value_heads ?? cfg?.num_key_value_heads);
+  const numKvHeads = rawKvHeads > 0 ? rawKvHeads : 2;
 
   let patchedInputs = 0;
   for (const session of Object.values(loadedModel.sessions ?? {})) {

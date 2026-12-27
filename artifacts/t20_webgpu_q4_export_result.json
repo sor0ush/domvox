@@ -1,0 +1,143 @@
+{
+  "recorded_at_iso": "2026-12-27T11:03:07.866561Z",
+  "job_id": "6b30f00fb24e6835cb6f94a9",
+  "stage": "COMPLETED",
+  "flavor": "cpu-xl",
+  "timeout_minutes": 30,
+  "model_repo_id": "Sor0ush/domvox-qwen3.5-0.8b-onnx",
+  "verified_remote_files": [
+    "config.json",
+    "generation_config.json",
+    "tokenizer.json",
+    "onnx/embed_tokens_q4.onnx",
+    "onnx/embed_tokens_q4.onnx_data",
+    "onnx/decoder_model_merged_q4.onnx",
+    "onnx/decoder_model_merged_q4.onnx_data"
+  ],
+  "template_repo": "onnx-community/Qwen3.5-0.8B-ONNX-OPT",
+  "base_model": "Qwen/Qwen3.5-0.8B",
+  "adapter_revision": "lora-adapter",
+  "backup_branch": "ort-genai-q4f16",
+  "quantization": "q4",
+  "transplanted_matrices": 150,
+  "min_merged_cos_sim": 0.995673,
+  "calibration": [
+    {
+      "onnx_prefix": "model_layers_0_gdn_in_proj_qkv_MatMul_weight",
+      "shape": [
+        6144,
+        1024
+      ],
+      "cos_vs_opt_orig": 0.999952,
+      "cos_vs_fp32_base": 0.996602
+    },
+    {
+      "onnx_prefix": "model_layers_3_attn_q_proj_MatMul_weight",
+      "shape": [
+        4096,
+        1024
+      ],
+      "cos_vs_opt_orig": 0.999952,
+      "cos_vs_fp32_base": 0.996698
+    },
+    {
+      "onnx_prefix": "model_layers_0_mlp_gate_proj_MatMul_weight",
+      "shape": [
+        3584,
+        1024
+      ],
+      "cos_vs_opt_orig": 0.999951,
+      "cos_vs_fp32_base": 0.996709
+    }
+  ],
+  "total_bytes": 667140612,
+  "total_mb": 667.14,
+  "file_sizes_mb": {
+    "chat_template.jinja": 0.01,
+    "config.json": 0.0,
+    "generation_config.json": 0.0,
+    "onnx/decoder_model_merged_q4.onnx": 0.58,
+    "onnx/decoder_model_merged_q4.onnx_data": 483.66,
+    "onnx/embed_tokens_q4.onnx": 0.0,
+    "onnx/embed_tokens_q4.onnx_data": 162.9,
+    "tokenizer.json": 19.99,
+    "tokenizer_config.json": 0.01
+  },
+  "smoke": {
+    "table": {
+      "prompt_name": "01_saas_pricing_grid_table_detailed",
+      "input_tokens": 847,
+      "output_tokens": 207,
+      "unique_tokens": 96,
+      "stopped_eos": true,
+      "latency_ms": 16815.9,
+      "step0_top5": [
+        {
+          "id": 34944,
+          "tok": "Contin",
+          "score": 22.158
+        },
+        {
+          "id": 6820,
+          "tok": "Now",
+          "score": 21.506
+        },
+        {
+          "id": 15771,
+          "tok": "Under",
+          "score": 21.341
+        },
+        {
+          "id": 38416,
+          "tok": "Moving",
+          "score": 21.157
+        },
+        {
+          "id": 8160,
+          "tok": "Here",
+          "score": 21.024
+        }
+      ],
+      "text": "Continuing through the platform pricing plans, here is a table of monthly subscription tiers, priced in US dollars and billed annually, comparing four plans across four features.\n\nFor the monthly base price, the Starter plan costs zero dollars, Growth runs twenty-nine dollars per month, Scale runs one hundred forty-nine dollars per month, and Enterprise is priced on a custom basis.\n\nOn included seats, Starter comes with two, Growth with ten, Scale with fifty, and Enterprise with unlimited.\n\nFor monthly API calls, Starter allows fifty thousand, Growth allows one million, Scale allows fifteen million, and Enterprise gets dedicated capacity.\n\nAudit log retention is not included on Starter, lasts thirty days on Growth, one year on Scale, and seven years on Enterprise.\n\nSingle sign-on with SAML two point zero is not available on Starter or Growth, but is included on Scale and Enterprise.\n\nFinally, the ninety-nine point nine five percent uptime service level agreement is not included on Starter, Growth, or Scale, but is included on Enterprise.",
+      "word_count": 165
+    },
+    "math": {
+      "prompt_name": "compound_interest_math_detailed",
+      "input_tokens": 443,
+      "output_tokens": 34,
+      "unique_tokens": 28,
+      "stopped_eos": true,
+      "latency_ms": 3607.4,
+      "step0_top5": [
+        {
+          "id": 8160,
+          "tok": "Here",
+          "score": 22.976
+        },
+        {
+          "id": 760,
+          "tok": "The",
+          "score": 22.739
+        },
+        {
+          "id": 34944,
+          "tok": "Contin",
+          "score": 22.074
+        },
+        {
+          "id": 623,
+          "tok": "In",
+          "score": 21.323
+        },
+        {
+          "id": 2381,
+          "tok": "For",
+          "score": 20.919
+        }
+      ],
+      "text": "Here is the formula for the accumulated balance with periodic compounding. A equals P times the quantity one plus r over n, raised to the power of n times t.",
+      "word_count": 30
+    }
+  },
+  "pushed_to_hub": true
+}

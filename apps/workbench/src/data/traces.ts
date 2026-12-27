@@ -1,4 +1,5 @@
 import type { AgentTrace, ReadingMode, SegmentBlock } from "../../../../contracts/schema.ts";
+import { STUDENT_QUANTIZATION } from "../llm/prompt.ts";
 import { BRIDGE_BASE_URL } from "./samples.ts";
 
 export type ScriptSource = "student" | "teacher" | "baseline";
@@ -90,8 +91,8 @@ export function formatTraceSourceBadge(
   if (trace.lineage.label_source === "student_onnx") {
     const label =
       trace.reading_mode === "summary"
-        ? "Student ONNX · q4f16 · summary"
-        : "Student ONNX · q4f16";
+        ? `Student ONNX · ${STUDENT_QUANTIZATION} · summary`
+        : `Student ONNX · ${STUDENT_QUANTIZATION}`;
     return { label, isTeacher: false, isStudent: true };
   }
   const versionMatch = trace.lineage.prompt_uri.match(/\/(\d+)$/);

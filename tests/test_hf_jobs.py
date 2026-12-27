@@ -269,3 +269,94 @@ def test_patch_onnx_kv_cache_dim_helpers() -> None:
     assert hw._resolve_kv_cache_dim_in_graph(proto_b, head_dim=256) == 2
     assert proto_b.graph.input[0].type.tensor_type.shape.dim[3].dim_value == 256
     assert proto_b.graph.output[0].type.tensor_type.shape.dim[3].dim_value == 256
+
+
+def test_webgpu_export_worker_mapping_quant_and_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import numpy as np
+
+    from packages.training import hf_export_webgpu, hf_export_webgpu_worker as exp_w
+
+    monkeypatch.delenv("LOGNAME", raising=False)
+    worker_path = Path(hf_export_webgpu.HF_EXPORT_WEBGPU_WORKER_PATH)
+    launcher_path = Path(hf_export_webgpu.__file__)
+    text = worker_path.read_text(encoding="utf-8")
+    assert text.startswith("# /// script\n")
+    assert "# ///\n" in text
+    assert 'os.environ.get("HF_TOKEN"' not in text
+    assert "from packages" not in text
+    assert "from contracts" not in text
+    assert exp_w.STUDENT_SYSTEM_PROMPT == hw.STUDENT_SYSTEM_PROMPT
+    assert_file_is_pii_safe(worker_path)
+    assert_file_is_pii_safe(launcher_path)
+
+    assert exp_w.map_lora_base_key_to_onnx_prefix(
+        "base_model.model.model.layers.0.linear_attn.in_proj_qkv.lora_A.weight"
+    ) == (
+        "model.language_model.layers.0.linear_attn.in_proj_qkv.weight",
+        "model_layers_0_gdn_in_proj_qkv_MatMul_weight",
+    )
+    assert exp_w.map_lora_base_key_to_onnx_prefix(
+        "base_model.model.model.layers.3.self_attn.q_proj.lora_A.weight"
+    ) == (
+        "model.language_model.layers.3.self_attn.q_proj.weight",
+        "model_layers_3_attn_q_proj_MatMul_weight",
+    )
+    assert exp_w.map_lora_base_key_to_onnx_prefix(
+        "base_model.model.model.layers.23.mlp.down_proj.lora_A.weight"
+    ) == (
+        "model.language_model.layers.23.mlp.down_proj.weight",
+        "model_layers_23_mlp_down_proj_MatMul_weight",
+    )
+
+    # Round-trip quantize/dequantize via ORT C++ kernel when onnxruntime is installed.
+    pytest.importorskip("onnxruntime")
+    rng = np.random.default_rng(7)
+    w = rng.normal(0.0, 0.04, size=(64, 128)).astype(np.float32)
+    packed, scales, zp = exp_w.quantize_weight_ort_q4(w, block_size=32)
+    assert packed.shape == (64, 4, 16)
+    assert scales.shape == (64, 4)
+    assert zp.shape == (64, 2)
+    deq = exp_w.dequantize_weight_ort_q4(packed, scales, zp, k=128, block_size=32)
+    assert deq.shape == (64, 128)
+    assert exp_w.cosine_similarity(deq, w) > 0.99
+
+    # Test launcher dry-validation & mock HF Jobs submission.
+    monkeypatch.setenv("HF_HUB_TOKEN", "hub_synthetic_tok_456")
+    with pytest.raises(ValueError, match="Unsupported flavor"):
+        hf_export_webgpu.launch_webgpu_export_job(flavor="bad-cpu")
+
+    class _FakeExportApi:
+        def __init__(self) -> None:
+            self.run_kwargs: dict[str, Any] = {}
+
+        def whoami(self) -> dict[str, Any]:
+            return {"name": "Sor0ush"}
+
+        def run_uv_job(self, **kwargs: Any) -> SimpleNamespace:
+            self.run_kwargs = kwargs
+            return SimpleNamespace(id="job-exp-001")
+
+        def wait_for_job(self, **kwargs: Any) -> SimpleNamespace:
+            return SimpleNamespace(status=SimpleNamespace(stage="COMPLETED", message=None))
+
+        def fetch_job_logs(self, **kwargs: Any) -> list[str]:
+            payload = {"quantization": "q4", "transplanted_matrices": 150, "total_mb": 647.1, "pushed_to_hub": True}
+            return [f"{hf_export_webgpu.RESULT_PREFIX}{json.dumps(payload)}\n"]
+
+        def list_repo_files(self, **kwargs: Any) -> list[str]:
+            return list(hf_export_webgpu.EXPECTED_REMOTE_Q4_FILES)
+
+    fake_api = _FakeExportApi()
+    out_json = tmp_path / "exp_res.json"
+    summary = hf_export_webgpu.launch_webgpu_export_job(
+        flavor="cpu-xl",
+        push_to_hub=True,
+        result_out=out_json,
+        hub_api_override=fake_api,
+    )
+    assert fake_api.run_kwargs["secrets"] == {"HF_HUB_TOKEN": "hub_synthetic_tok_456"}
+    assert summary["stage"] == "COMPLETED"
+    assert summary["transplanted_matrices"] == 150
+    assert_file_is_pii_safe(out_json)
