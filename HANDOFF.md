@@ -1,8 +1,8 @@
 # domvox — Live Handoff State
 
 - **Last tool used:** `agy` (Antigravity)
-- **Current Phase:** Phase 3 Complete (`T-15` Multi-Teacher v2 + `T-16` HF Dataset Push Done — Ready for `T-17` Modal Training)
-- **Active Task:** `T-17` — Modal `L40S`/`A100` LoRA SFT + optional GRPO on `Qwen/Qwen3.5-0.8B` using `datasets/<hf-user>/domvox-traces`, followed by 4-bit ONNX export
+- **Current Phase:** Phase 4 In Progress (`T-17` Complete on HF Jobs — Ready for `T-18` Browser ONNX Integration)
+- **Active Task:** `T-18` — Integrate `<hf-user>/domvox-qwen3.5-0.8b-onnx` into `apps/workbench/` Transformers.js v4 WebGPU worker (`enable_thinking=False`, look-ahead prefetch, deterministic JS fallback)
 - **Completed Tasks:**
   - `T-01` (`fb71ed1`) — Repo scaffold, `uv` environment, Bun/Vite workbench scaffold, credential-isolated `.env`, `packages/eval_pipeline/clients.py`, `pre-commit` + `gitleaks` + `scripts/pii_guard.py` guard, `AGENTS.md`, `HANDOFF.md`, `README.md`, repo-local noreply git identity.
   - `T-02` (`ceef6df`) + `T-03`..`T-11` (`ecbfa79`) — Phase 1 committed cleanly (63 files, pre-commit `gitleaks` + `pii-guard` passed, `45/45` pytest, `14/14` Bun tests, `tsc && vite build` green, `Qwen/Qwen3.5-0.8B` Modal L4 dry-run verified at `512.43 MB`, official `Supertone/supertonic-3` live-verified in Chrome, `specs/` docs synced, `/traces` Teacher overlay + expandable multiline review notes).
@@ -40,6 +40,10 @@
     - Splits: **`train=1,220` rows (`857` docs)**, **`val=152` rows (`106` docs)**, **`test=185` rows (`125` docs, incl. `19/20` starter HTML docs; `19_changelog_and_migration_guide` had no passing trace)**, **`rejected_traces.jsonl=384`**, **`human_verified_row_count=32`**.
     - All 4 teachers balanced in every split (`train`: `Qwen4=335`, `GLM=335`, `Gemma=307`, `gpt-oss=243`).
     - Pushed and verified all 5 files (`README.md`, `data/train.jsonl`, `data/val.jsonl`, `data/test.jsonl`, `data/rejected_traces.jsonl`) on **`datasets/<hf-user>/domvox-traces`** (`pushed_to_hub=true`).
+  - `T-17` *(done on Hugging Face Jobs, `packages/training/hf_train_worker.py`, `packages/training/hf_jobs.py`, `tests/test_hf_jobs.py`, `artifacts/t17_hf_job_result.json`; `modal_train.py` retained as alternate runner)* — Built self-contained PEP-723 HF Jobs trainer + credential-isolated launcher (`HF_HUB_TOKEN` only, zero `HF_TOKEN` reads, zero real HF handle in args/logs/manifests, prompt/completion completion-only loss, `enable_thinking=False`, `max_length=2048`, CPU `float32` LoRA merge, `onnxruntime-genai>=0.20.0` `q4f16` export + Transformers.js v4 repackaging):
+    - `l4x1` dry-run (`job_id=6b309a701ba84414f2993237`, `11m46s`, `NVIDIA L4`, `push_to_hub=False`): `train_loss=0.77323`, `eval_loss=0.62779`, 10/10 hybrid LoRA target modules, `512.43 MB` `q4f16` ONNX bundle ORT-verified on CPU EP, `0` `<think>`/markup.
+    - Full `a100-large` run (`job_id=6b309d39b24e6835cb6f0aba`, `14m35s`, `NVIDIA A100-SXM4-80GB`): `train=1,220` / `val=152` from `datasets/<hf-user>/domvox-traces`, `3` epochs (`228` steps, `lr=2e-4`, `lora_r=16`, `lora_alpha=32`), **`train_loss=0.41315`**, **`eval_loss=0.4661`**, post-train val generation sanity (`3` samples, `avg_word_count=110.7`, `0` empty, `0` `<think>`, `0` markdown/LaTeX), **`512.43 MB < 850.0 MB`** (`onnx/model_q4f16.onnx` `0.31 MB`, `onnx/model_q4f16.onnx_data` `492.12 MB`, `tokenizer.json` `19.99 MB`, `ort_verified_files=["onnx/model_q4f16.onnx"]`).
+    - Verified remote Hub push (`pushed_to_hub=true`) on **`<hf-user>/domvox-qwen3.5-0.8b-onnx`**: `main` (`README.md`, `config.json`, `tokenizer.json`, `tokenizer_config.json`, `chat_template.jinja`, `generation_config.json`, `training_manifest.json`, `onnx/model_q4f16.onnx`, `onnx/model_q4f16.onnx_data`) + `lora-adapter` branch (`adapter_config.json`, `adapter_model.safetensors`).
   - `T-02` (`ceef6df`) — Frozen `contracts/schema.py`, `contracts/__init__.py`, and matching `contracts/schema.ts` with `StrictModel` (`ConfigDict(extra="forbid")`), `LineageFields` (6 required lineage fields + validated `provider_base_url`), `SurroundingContext`, `SegmentBlock` (with `reading_mode` + `row_count`), `DeterministicChecks`, `HumanReview` (`script_listenability` vs. `voice_delivery` + exact 6 `FailureTag`s), `JudgeReview`, `AgentTrace` (trace-ID consistency checks), `DatasetExportRow` (public export allowlist), `EvalBenchmarkSummary`; `packages/eval_pipeline/privacy.py` export gate; standardized workbench on Bun (removed redundant `apps/workbench/package-lock.json`); updated `tests/test_contracts_and_privacy.py`.
   - `T-03` (`ecbfa79`) — Created 20 diverse, synthetic, PII-free, standalone `srcdoc`-safe HTML samples in `corpus/samples/` + `tests/test_corpus_samples.py`.
   - `T-04` (`ecbfa79`) — Two-pane workbench UI & deterministic DOM splitter inside `apps/workbench/`:
@@ -110,7 +114,8 @@
 - Cross-language TS → Python schema validation: `bun -e ... | uv run python -c ...` → `Cross-language schema validation OK: tr-01_saas_pricing_grid-seg-001-crossval / rev-...`
 - `T-12` batch generation: `uv run python -m packages.eval_pipeline.teacher_agent --batch --max-samples 48` (resumed once via `--resume` after 1 transient empty-content reply) → `48/48` traces (`error_count=0`), `38/48` (`79.17%`) passed all checks (`28/30` primary, `11/11` math), `tts_hygiene=1.0`, `numeric_parity=0.9638`, `length_budget=0.9905`, `76,364 in / 62,663 out`, `corpus_version=ecbfa79`, `prompt_uri=prompts:/table-to-speech/2`, `artifacts/traces.jsonl` PII-clean
 - `T-14` Judge calibration: `uv run python -m packages.eval_pipeline.eval_suite --calibrate --n-positive 12 --n-negative 8 --max-workers 2` → run `dd190748d70a4ae999690a561ace47cf`, **`agreement=0.95` (`19/20`), `TPR=0.9167`, `TNR=1.0`, `F1=0.9565`, `cohen_kappa=0.898`, `meets_gate=True`**, registered `prompts:/judge-rubric/1` (`@aligned-v1`) & `spoken_clarity` v1
-- Python tests: `uv run pytest -v` → `61 passed in 20s`
+- Python tests: `uv run pytest -v` → `65 passed`
+- `T-17` HF Jobs (`a100-large`): `uv run python -m packages.training.hf_jobs --flavor a100-large --timeout-minutes 120 --num-train-epochs 3.0 --max-length 2048 --batch-size 4 --grad-accum 4 --learning-rate 2e-4 --quantization q4f16 --dataset-repo-name domvox-traces --model-repo-name domvox-qwen3.5-0.8b-onnx --push-to-hub --result-out artifacts/t17_hf_job_result.json` → `COMPLETED` (`14m35s`, `train_loss=0.41315`, `eval_loss=0.4661`, `512.43 MB`, `ort_verified_files=["onnx/model_q4f16.onnx"]`, `pushed_to_hub=true`)
 - `T-16` export & HF Hub push: `uv run python -m packages.eval_pipeline.dataset_export --traces artifacts/t15_v2_judged_traces.jsonl --labels artifacts/labels.jsonl --out-dir artifacts/dataset_export --manifest-out artifacts/t16_dataset_manifest.json --eval-summary-out artifacts/t15_v2_eval_summary.json --push-to-hub` → `train=1,220`, `val=152`, `test=185`, `rejected=384`, `zero_doc_leakage=true`, `pushed_to_hub=true` (all 5 files verified on `datasets/<hf-user>/domvox-traces`)
 - Modal L4 dry-run (`T-11`): `uv run modal run packages/training/modal_train.py --dry-run` → `Qwen/Qwen3.5-0.8B`, `10` synthetic rows, `2` SFT steps (`train_loss=2.5369`, 10 hybrid LoRA targets), Trackio logged (`dry-run-q4f16-export`), `512.43 MB < 850.0 MB` (`onnx/model_q4f16.onnx` `0.31 MB`, `onnx/model_q4f16.onnx_data` `492.12 MB`, `tokenizer.json` `19.99 MB`), `ort_verified_files=["onnx/model_q4f16.onnx"]`, `pushed_to_hub=False`
 - Live smoke test (v2 prompt `prompts:/table-to-speech/2`, 3 Teacher + 1 Judge): `uv run python -m packages.eval_pipeline.teacher_agent --smoke` → `trace_count=3`; offline re-score after header-scale fix → all 3 v2 traces `(1.0, 1.0, 1.0)`; `SPOKEN_CLARITY_GUIDELINES` updated for silent `<sup>` footnote markers
@@ -120,10 +125,9 @@
 - Review bridge API: `uv run python -m packages.eval_pipeline.bridge_api` (serves on `http://127.0.0.1:8000`)
 
 ## Exact Next Step
-1. Start **`T-17`** (Modal `L40S`/`A100` LoRA SFT + optional GRPO on `Qwen/Qwen3.5-0.8B`):
-   - Train LoRA SFT on the multi-teacher `train` split (`1,220` rows, `val=152`, keeping `test=185` strictly held out) from `artifacts/dataset_export/data/` or `datasets/<hf-user>/domvox-traces` (plus optional `v1`-only Qwen4 ablation filtering `model_artifact_id == "teacher:Qwen/Qwen4-35B-A3B"` on the same frozen `test` split).
-   - Export merged 4-bit ONNX (`q4f16`, `< 850 MB`) and push verified runtime to `<hf-user>/domvox-qwen3.5-0.8b-onnx` via `HF_HUB_TOKEN`.
-2. Proceed into **`T-18`..`T-20`** (browser ONNX integration + held-out 4-way benchmark eval).
+1. Start **`T-18`** (Browser Student ONNX Integration in `apps/workbench/`):
+   - Add a Transformers.js v4 WebGPU worker loading `<hf-user>/domvox-qwen3.5-0.8b-onnx` (`q4f16`, `enable_thinking=False`) with Cache API caching, look-ahead prefetch, and deterministic JS numeric-parity fallback.
+2. Proceed into **`T-19`** (held-out 4-way benchmark on the frozen `185`-row `test` split: *Naive JS* vs. *Base `Qwen3.5-0.8B`* vs. *Fine-Tuned `q4f16` ONNX* vs. *Frontier Teacher*).
 
 ## Ready Prompts for Next Lanes
 

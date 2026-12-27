@@ -1,0 +1,109 @@
+{
+  "recorded_at_iso": "2026-12-27T05:22:41.906110Z",
+  "job_id": "6b309d39b24e6835cb6f0aba",
+  "stage": "COMPLETED",
+  "flavor": "a100-large",
+  "timeout_minutes": 120,
+  "dataset_repo_placeholder": "<hf-user>/domvox-traces",
+  "model_repo_placeholder": "<hf-user>/domvox-qwen3.5-0.8b-onnx",
+  "verified_remote_files": [
+    "README.md",
+    "config.json",
+    "tokenizer.json",
+    "training_manifest.json",
+    "onnx/model_q4f16.onnx",
+    "onnx/model_q4f16.onnx_data"
+  ],
+  "train": {
+    "base_model": "Qwen/Qwen3.5-0.8B",
+    "dry_run": false,
+    "cuda_available": true,
+    "gpu_name": "NVIDIA A100-SXM4-80GB",
+    "dataset_repo_placeholder": "<hf-user>/domvox-traces",
+    "teacher_filter": null,
+    "train_rows": 1220,
+    "val_rows": 152,
+    "steps_completed": 228,
+    "num_train_epochs": 3.0,
+    "max_length": 2048,
+    "batch_size": 4,
+    "grad_accum": 4,
+    "learning_rate": 0.0002,
+    "lora_r": 16,
+    "lora_alpha": 32,
+    "lora_target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "in_proj_qkv",
+      "in_proj_z",
+      "out_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "train_loss": 0.41315,
+    "eval_loss": 0.4661,
+    "generation_sanity": {
+      "sample_count": 3,
+      "avg_word_count": 110.7,
+      "empty_count": 0,
+      "think_tag_count": 0,
+      "markdown_or_latex_count": 0,
+      "samples": [
+        {
+          "word_count": 144,
+          "empty": false,
+          "has_think": false,
+          "has_markup": false,
+          "preview": "Here we have a table of service targets across regions, with latency measured in milliseconds. For the AP-South region, the Standard tier provides 99.95 percent availability, with a median latency of 10 milliseconds, a 9",
+          "block_kind": "table",
+          "reading_mode": "detailed"
+        },
+        {
+          "word_count": 33,
+          "empty": false,
+          "has_think": false,
+          "has_markup": false,
+          "preview": "Here is the formula for binary cross-entropy loss. L equals negative of the quantity y times the log of y-hat, plus the quantity one minus y times the log of one minus y-hat.",
+          "block_kind": "math",
+          "reading_mode": "detailed"
+        },
+        {
+          "word_count": 155,
+          "empty": false,
+          "has_think": false,
+          "has_markup": false,
+          "preview": "Here we have a condensed results table from the Monolith Holdings Quarterly Operating Results section, with all dollar figures in thousands of US dollars except per-share data and percentages. The columns run from the fi",
+          "block_kind": "table",
+          "reading_mode": "detailed"
+        }
+      ]
+    }
+  },
+  "export": {
+    "quantization": "q4f16",
+    "onnx_files": [
+      "onnx/model_q4f16.onnx"
+    ],
+    "ort_verified_files": [
+      "onnx/model_q4f16.onnx"
+    ],
+    "total_bytes": 512430270,
+    "total_mb": 512.43,
+    "max_size_mb": 850.0,
+    "file_count": 7,
+    "file_sizes_mb": {
+      "chat_template.jinja": 0.01,
+      "config.json": 0.0,
+      "generation_config.json": 0.0,
+      "onnx/model_q4f16.onnx": 0.31,
+      "onnx/model_q4f16.onnx_data": 492.12,
+      "tokenizer.json": 19.99,
+      "tokenizer_config.json": 0.0
+    }
+  },
+  "pushed_to_hub": true,
+  "lora_branch": "lora-adapter"
+}

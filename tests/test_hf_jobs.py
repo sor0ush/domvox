@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from packages.eval_pipeline.privacy import assert_file_is_pii_safe
+from packages.training import hf_jobs, hf_train_worker as hw, modal_train as mt
+
+WORKER_PATH = Path(hf_jobs.HF_TRAIN_WORKER_PATH)
+LAUNCHER_PATH = Path(hf_jobs.__file__)
+
+
+def test_worker_pep723_prompt_sync_and_no_legacy_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LOGNAME", raising=False)
+    text = WORKER_PATH.read_text(encoding="utf-8")
+    assert text.startswith("# /// script\n")
+    assert "# ///\n" in text
+    assert 'os.environ.get("HF_TOKEN"' not in text
+    assert "from contracts" not in text
+    assert "from packages" not in text
+    assert hw.STUDENT_SYSTEM_PROMPT == mt.STUDENT_SYSTEM_PROMPT
+    assert hw.QWEN35_LORA_TARGET_MODULES == mt.QWEN35_LORA_TARGET_MODULES
+    assert_file_is_pii_safe(WORKER_PATH)
+    assert_file_is_pii_safe(LAUNCHER_PATH)
+
+
+def test_prompt_completion_example_and_dry_run_rows() -> None:
+    class _FakeTokenizer:
+        eos_token = "<|im_end|>"
+
+        def apply_chat_template(
+            self,
+            messages: list[dict[str, str]],
+            *,
+            tokenize: bool = False,
+            add_generation_prompt: bool = False,
+            enable_thinking: bool = True,
+        ) -> str:
+            assert tokenize is False
+            assert enable_thinking is False
+            parts = [f"<{m['role']}>{m['content']}</{m['role']}>" for m in messages]
+            if add_generation_prompt:
+                parts.append("<assistant>")
+            return "".join(parts)
+
+    rows = hw.build_synthetic_dry_run_rows(count=10)
+    assert len(rows) == 10
+    tok = _FakeTokenizer()
+    ex = hw.build_prompt_completion_example(tok, rows[0])
+    assert ex["prompt"].endswith("<assistant>")
+    assert rows[0]["chosen_spoken_text"] in ex["completion"]
+    assert ex["completion"].endswith("</assistant>")
+
+
+def test_export_helpers_and_verify_onnx_export(tmp_path: Path) -> None:
+    cmd = hw._build_genai_export_command("/m", "/o", "/c", quantization="q4f16", block_size=32)
+    assert "onnxruntime_genai.models.builder" in cmd
+    assert "hf_token=false" in cmd
+    assert "webgpu" in cmd
+
+    assert hw._rewrite_cache_name_for_transformers_js("past.3.conv") == "past_conv.3"
+    assert hw._rewrite_cache_name_for_transformers_js("present.7.recurrent") == "present_recurrent.7"
+    assert hw._rewrite_cache_name_for_transformers_js("logits") == "logits"
+
+    cfg = hw._build_transformers_js_config({"hidden_size": 1024}, quantization="q4f16")
+    assert cfg["model_type"] == "qwen3_5_text"
+    assert cfg["transformers.js_config"]["kv_cache_dtype"]["q4f16"] == "float16"
+
+    export_dir = tmp_path / "export"
+    (export_dir / "onnx").mkdir(parents=True)
+    (export_dir / "config.json").write_text("{}", encoding="utf-8")
+    (export_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (export_dir / "onnx" / "model_q4f16.onnx").write_bytes(b"onnx-placeholder")
+    (export_dir / "onnx" / "model_q4f16.onnx_data").write_bytes(b"weights")
+
+    res = hw.verify_onnx_export(export_dir, quantization="q4f16", max_size_bytes=10_000, verify_ort_load=False)
+    assert res["total_bytes"] > 0
+    assert res["onnx_files"] == ["onnx/model_q4f16.onnx"]
+
+    with pytest.raises(RuntimeError, match="exceeding limit"):
+        hw.verify_onnx_export(export_dir, quantization="q4f16", max_size_bytes=10, verify_ort_load=False)
+
+
+def test_hf_jobs_validation_log_parsing_and_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("LOGNAME", raising=False)
+    monkeypatch.setenv("HF_HUB_TOKEN", "hub_synthetic_tok_123")
+
+    with pytest.raises(ValueError, match="cannot be combined"):
+        hf_jobs.validate_job_options(
+            dry_run=True,
+            flavor="l4x1",
+            quantization="q4f16",
+            timeout_minutes=30,
+            max_length=2048,
+            push_to_hub=True,
+        )
+    with pytest.raises(ValueError, match="Unsupported flavor"):
+        hf_jobs.validate_job_options(
+            dry_run=True,
+            flavor="bad-gpu",
+            quantization="q4f16",
+            timeout_minutes=30,
+            max_length=2048,
+            push_to_hub=False,
+        )
+
+    parsed, lines = hf_jobs.parse_job_result_from_logs(
+        ["hello\nDOMVOX_JOB_RESULT_", 'JSON={"train":{"steps_completed":2},"export":{"total_mb":512.0}}\n']
+    )
+    assert parsed is not None
+    assert parsed["train"]["steps_completed"] == 2
+    assert len(lines) == 2
+
+    class _FakeHubApi:
+        def __init__(self) -> None:
+            self.run_kwargs: dict[str, Any] = {}
+
+        def whoami(self) -> dict[str, Any]:
+            return {"name": "synthhandle99"}
+
+        def run_uv_job(self, **kwargs: Any) -> SimpleNamespace:
+            self.run_kwargs = kwargs
+            return SimpleNamespace(id="job-synth-001")
+
+        def wait_for_job(self, **kwargs: Any) -> SimpleNamespace:
+            return SimpleNamespace(status=SimpleNamespace(stage="COMPLETED", message=None))
+
+        def fetch_job_logs(self, **kwargs: Any) -> list[str]:
+            payload = {
+                "train": {"steps_completed": 2, "train_loss": 1.23, "eval_loss": 1.11},
+                "export": {"total_mb": 512.4, "quantization": "q4f16"},
+                "pushed_to_hub": True,
+            }
+            return ["training done\n", f"{hf_jobs.RESULT_PREFIX}{json.dumps(payload)}\n"]
+
+        def list_repo_files(self, **kwargs: Any) -> list[str]:
+            return [
+                "README.md",
+                "config.json",
+                "tokenizer.json",
+                "training_manifest.json",
+                "onnx/model_q4f16.onnx",
+                "onnx/model_q4f16.onnx_data",
+            ]
+
+    fake_api = _FakeHubApi()
+    result_path = tmp_path / "artifacts" / "res.json"
+    summary = hf_jobs.launch_hf_training_job(
+        dry_run=False,
+        flavor="a100-large",
+        timeout_minutes=60,
+        push_to_hub=True,
+        result_out=result_path,
+        hub_api_override=fake_api,
+    )
+    assert fake_api.run_kwargs["secrets"] == {"HF_HUB_TOKEN": "hub_synthetic_tok_123"}
+    assert "synthhandle99" not in " ".join(fake_api.run_kwargs["script_args"])
+    assert summary["stage"] == "COMPLETED"
+    assert summary["pushed_to_hub"] is True
+    assert "synthhandle99" not in result_path.read_text(encoding="utf-8")
+    assert_file_is_pii_safe(result_path)
