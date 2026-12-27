@@ -24,6 +24,7 @@ mlartifacts/
 artifacts/audio/
 artifacts/*.jsonl
 artifacts/dataset_export/
+artifacts/t19/
 corpus/generated/
 corpus/generated_*/
 *.onnx

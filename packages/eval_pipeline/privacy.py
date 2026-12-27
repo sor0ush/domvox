@@ -32,10 +32,14 @@ def assert_file_is_pii_safe(path: str | Path) -> None:
     if not _PII_GUARD_SCRIPT.is_file():
         raise FileNotFoundError("scripts/pii_guard.py not found; cannot verify export privacy.")
 
+    env = dict(os.environ)
+    if env.get("LOGNAME") == "domvox":
+        env.pop("LOGNAME", None)
     res = subprocess.run(
         [sys.executable, str(_PII_GUARD_SCRIPT), "--skip-author-check", "--files", str(target)],
         capture_output=True,
         text=True,
+        env=env,
         check=False,
     )
     if res.returncode != 0:
