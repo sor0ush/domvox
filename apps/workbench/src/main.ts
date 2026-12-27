@@ -41,6 +41,7 @@ import {
   walkAndTagIframeDocument,
 } from "./dom/walker.ts";
 import {
+  DEFAULT_STUDENT_MODEL_ID,
   STUDENT_MODEL_STORAGE_KEY,
   STUDENT_PROMPT_URI,
   buildSafeStudentArtifactId,
@@ -115,9 +116,11 @@ function truncate(text: string, maxLen: number): string {
 }
 
 function resolveInitialStudentModelId(): string {
+  const isUsable = (value: string | undefined | null): value is string =>
+    Boolean(value && value.trim() && !value.includes("<hf-user>"));
   try {
     const param = new URLSearchParams(window.location.search).get("model")?.trim();
-    if (param) {
+    if (isUsable(param)) {
       window.localStorage.setItem(STUDENT_MODEL_STORAGE_KEY, param);
       return param;
     }
@@ -126,12 +129,13 @@ function resolveInitialStudentModelId(): string {
   }
   try {
     const saved = window.localStorage.getItem(STUDENT_MODEL_STORAGE_KEY)?.trim();
-    if (saved) return saved;
+    if (isUsable(saved)) return saved;
   } catch {
     // Ignore restricted storage.
   }
   const envVal = (import.meta.env.VITE_STUDENT_MODEL_ID as string | undefined)?.trim();
-  return envVal ?? "";
+  if (isUsable(envVal)) return envVal;
+  return DEFAULT_STUDENT_MODEL_ID;
 }
 
 function saveStudentModelId(modelId: string): void {
@@ -200,7 +204,7 @@ app.innerHTML = `
         <span id="student-pill" class="status-pill">Student ONNX Unset</span>
         <span class="control-field" title="Hugging Face repo ID for the quantized q4f16 student model">
           <label for="input-student-model">Student</label>
-          <input id="input-student-model" class="student-model-input" type="text" placeholder="&lt;hf-user&gt;/domvox-qwen3.5-0.8b-onnx" aria-label="Student ONNX Hub repo ID" />
+          <input id="input-student-model" class="student-model-input" type="text" placeholder="Sor0ush/domvox-qwen3.5-0.8b-onnx" aria-label="Student ONNX Hub repo ID" />
         </span>
         <button id="btn-load-student" type="button" class="btn btn-sm">Load Student</button>
         <span id="engine-pill" class="status-pill">NeuTTS Mini 1 Idle</span>

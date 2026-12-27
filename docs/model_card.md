@@ -11,14 +11,14 @@ tags:
   - math-to-speech
 ---
 
-# domvox Qwen3.5-0.8B ONNX (`<hf-user>/domvox-qwen3.5-0.8b-onnx`)
+# domvox Qwen3.5-0.8B ONNX (`Sor0ush/domvox-qwen3.5-0.8b-onnx`)
 
-4-bit (`q4f16`) text-only `Qwen/Qwen3.5-0.8B` fine-tuned with LoRA SFT (completion-only loss, `enable_thinking=False`) on `<hf-user>/domvox-traces` for 100% browser-runnable layout-aware Read-Aloud narration of HTML tables and KaTeX/MathML formulas.
+4-bit (`q4f16`) text-only `Qwen/Qwen3.5-0.8B` fine-tuned with LoRA SFT (completion-only loss, `enable_thinking=False`) on `Sor0ush/domvox-traces` for 100% browser-runnable layout-aware Read-Aloud narration of HTML tables and KaTeX/MathML formulas.
 
 ## Training & Export Summary
 
 - **Base model:** `Qwen/Qwen3.5-0.8B` (text-only `qwen3_5_text` backbone, no vision tower)
-- **Dataset:** `<hf-user>/domvox-traces` (multi-teacher verified SFT positives: `Qwen/Qwen4-35B-A3B`, `google/gemma-4-31B-it`, `openai/gpt-oss-120b`, `zai-org/GLM-5.3-Flash`)
+- **Dataset:** `Sor0ush/domvox-traces` (multi-teacher verified SFT positives: `Qwen/Qwen4-35B-A3B`, `google/gemma-4-31B-it`, `openai/gpt-oss-120b`, `zai-org/GLM-5.3-Flash`)
 - **Training / validation rows:** `1220` / `152` (doc-level split, zero doc leakage)
 - **Optimization:** `3.0` epochs (`228` steps), `lr=0.0002`, LoRA `r=16` / `alpha=32` across all 10 hybrid Qwen3.5 projections
 - **Loss:** `train_loss=0.41315`, `eval_loss=0.4661`
@@ -61,7 +61,7 @@ Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygie
 
 ## Browser Usage (Transformers.js v4 WebGPU)
 
-> **Runtime notes:** Requires `onnxruntime-web >= 1.33.0-dev.20261112-74f861c52` (for ORT 1.32 packed-QKV `GatedDeltaNet`) and a WebGPU device advertising `shader-f16` (Apple Silicon, NVIDIA, AMD, modern Intel Arc; software SwiftShader / WASM builds lack the `GatherBlockQuantized` fp16 kernel). On `@huggingface/transformers@4.3.2`, set `model.config.vision_config ??= { spatial_merge_size: 2 }` after loading to work around `get_rope_index()` reading `vision_config` on text-only `qwen3_5_text` configs.
+> **Runtime notes:** Requires `onnxruntime-web >= 1.33.0-dev.20261112-74f861c52` (for ORT 1.32 packed-QKV `GatedDeltaNet`) and a WebGPU device advertising `shader-f16` (Apple Silicon, NVIDIA, AMD, modern Intel Arc; software SwiftShader / WASM builds lack the `GatherBlockQuantized` fp16 kernel). `onnx/model_q4f16.onnx` ships with concrete KV cache `head_dim = 256` (avoiding symbolic `kv_cache_dim` resolving to `0` in `GroupQueryAttention`). On `@huggingface/transformers@4.3.2`, also set `model.config.vision_config ??= { spatial_merge_size: 2 }` and override `model._get_text_only_rope_index()` to fix the `mrope_position_deltas` sign bug (`+ seqLen` instead of `- seqLen`; see `apps/workbench/src/llm/runtimePatch.ts`).
 
 ```js
 import { AutoModelForCausalLM, AutoTokenizer, env } from "@huggingface/transformers";
@@ -70,7 +70,7 @@ env.allowLocalModels = false;
 env.useBrowserCache = true;
 if (env.backends?.onnx?.wasm) env.backends.onnx.wasm.proxy = false;
 
-const modelId = "<hf-user>/domvox-qwen3.5-0.8b-onnx";
+const modelId = "Sor0ush/domvox-qwen3.5-0.8b-onnx";
 const tokenizer = await AutoTokenizer.from_pretrained(modelId);
 const model = await AutoModelForCausalLM.from_pretrained(modelId, {
   dtype: "q4f16",

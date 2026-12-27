@@ -26,12 +26,14 @@ import {
   extractVisibleTextForGuardrail,
 } from "../src/llm/guardrail.ts";
 import {
+  DEFAULT_STUDENT_MODEL_ID,
   STUDENT_SYSTEM_PROMPT,
   buildSafeStudentArtifactId,
   cleanStudentOutput,
   formatStudentUserPrompt,
   renderQwen35ChatPrompt,
 } from "../src/llm/prompt.ts";
+import { patchQwen35Runtime } from "../src/llm/runtimePatch.ts";
 import {
   buildRewriteCacheKey,
   computeStudentLookaheadIndices,
@@ -531,8 +533,15 @@ describe("Student ONNX prompt, guardrail, and look-ahead helpers", () => {
       "<|im_start|>system\nSYS<|im_end|>\n<|im_start|>user\nUSR<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
     );
     expect(cleanStudentOutput('  "Tier\u2011one costs\u00a0$29."  ')).toBe("Tier-one costs $29.");
-    expect(buildSafeStudentArtifactId("any-namespace/domvox-qwen3.5-0.8b-onnx")).toBe(
-      "onnx:domvox-qwen3.5-0.8b-onnx@q4f16",
+    expect(DEFAULT_STUDENT_MODEL_ID).toBe("Sor0ush/domvox-qwen3.5-0.8b-onnx");
+    expect(buildSafeStudentArtifactId("Sor0ush/domvox-qwen3.5-0.8b-onnx")).toBe(
+      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4f16",
+    );
+    expect(buildSafeStudentArtifactId("")).toBe(
+      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4f16",
+    );
+    expect(buildSafeStudentArtifactId("/Sor0ush/domvox-qwen3.5-0.8b-onnx/")).toBe(
+      "onnx:Sor0ush/domvox-qwen3.5-0.8b-onnx@q4f16",
     );
   });
 
@@ -623,5 +632,112 @@ describe("Student ONNX prompt, guardrail, and look-ahead helpers", () => {
     const k3 = buildRewriteCacheKey("repo/other", "s2", "detailed", "<table>1</table>");
     expect(k1).not.toBe(k2);
     expect(k1).not.toBe(k3);
+  });
+
+  test("patches Qwen3.5 runtime metadata, vision_config, and RoPE deltas", () => {
+    const model = {
+      config: { head_dim: 256, num_key_value_heads: 2 } as {
+        head_dim: number;
+        num_key_value_heads: number;
+        vision_config?: { spatial_merge_size?: number };
+      },
+      sessions: {
+        model: {
+          inputMetadata: [
+            {
+              name: "past_key_values.3.key",
+              shape: ["batch_size", 2, "past_sequence_length", "kv_cache_dim"],
+            },
+            {
+              name: "past_key_values.3.value",
+              shape: ["batch_size", "num_kv_heads", "past_sequence_length", 0],
+            },
+            {
+              name: "past_conv.0",
+              shape: ["batch_size", 6144, 3],
+            },
+            {
+              name: "past_recurrent.0",
+              shape: ["batch_size", 16, 128, 128],
+            },
+          ],
+        },
+      },
+      _get_text_only_rope_index: undefined as
+        | ((
+            inputIds: { dims: readonly number[]; data?: ArrayLike<bigint | number> },
+            attentionMask?: { dims: readonly number[]; data?: ArrayLike<bigint | number> } | null,
+          ) => [unknown, unknown])
+        | undefined,
+    };
+
+    const summary = patchQwen35Runtime(model, (dtype, data, dims) => ({ dtype, data, dims }));
+    expect(summary).toEqual({ patchedInputs: 2, headDim: 256, numKvHeads: 2 });
+    expect(model.config.vision_config?.spatial_merge_size).toBe(2);
+    expect(model.sessions.model.inputMetadata[0].shape).toEqual([
+      "batch_size",
+      2,
+      "past_sequence_length",
+      256,
+    ]);
+    expect(model.sessions.model.inputMetadata[1].shape).toEqual([
+      "batch_size",
+      2,
+      "past_sequence_length",
+      256,
+    ]);
+    expect(model.sessions.model.inputMetadata[2].shape).toEqual(["batch_size", 6144, 3]);
+    expect(model.sessions.model.inputMetadata[3].shape).toEqual(["batch_size", 16, 128, 128]);
+
+    // 1. Unpadded attention mask [1, 1, 1, 1, 1] -> deltas = [[0n]]
+    const [posUnpadded, deltasUnpadded] = model._get_text_only_rope_index!(
+      { dims: [1, 5] },
+      { dims: [1, 5], data: new BigInt64Array([1n, 1n, 1n, 1n, 1n]) },
+    ) as [
+      { dtype: string; data: BigInt64Array; dims: number[] },
+      { dtype: string; data: BigInt64Array; dims: number[] },
+    ];
+    expect(posUnpadded.dims).toEqual([3, 1, 5]);
+    expect(Array.from(posUnpadded.data)).toEqual([
+      0n, 1n, 2n, 3n, 4n,
+      0n, 1n, 2n, 3n, 4n,
+      0n, 1n, 2n, 3n, 4n,
+    ]);
+    expect(deltasUnpadded.dims).toEqual([1, 1]);
+    expect(Array.from(deltasUnpadded.data)).toEqual([0n]);
+
+    // 2. Left-padded attention mask [0, 0, 1, 1, 1] -> positions [1, 1, 0, 1, 2], deltas = [[-2n]]
+    const [posPadded, deltasPadded] = model._get_text_only_rope_index!(
+      { dims: [1, 5] },
+      { dims: [1, 5], data: new BigInt64Array([0n, 0n, 1n, 1n, 1n]) },
+    ) as [
+      { dtype: string; data: BigInt64Array; dims: number[] },
+      { dtype: string; data: BigInt64Array; dims: number[] },
+    ];
+    expect(posPadded.dims).toEqual([3, 1, 5]);
+    expect(Array.from(posPadded.data)).toEqual([
+      1n, 1n, 0n, 1n, 2n,
+      1n, 1n, 0n, 1n, 2n,
+      1n, 1n, 0n, 1n, 2n,
+    ]);
+    expect(deltasPadded.dims).toEqual([1, 1]);
+    expect(Array.from(deltasPadded.data)).toEqual([-2n]);
+
+    // 3. Missing attention mask with batchSize=2 -> [0, 1, 2] per row, deltas = [[0n], [0n]]
+    const [posNoMask, deltasNoMask] = model._get_text_only_rope_index!(
+      { dims: [2, 3] },
+      null,
+    ) as [
+      { dtype: string; data: BigInt64Array; dims: number[] },
+      { dtype: string; data: BigInt64Array; dims: number[] },
+    ];
+    expect(posNoMask.dims).toEqual([3, 2, 3]);
+    expect(Array.from(posNoMask.data)).toEqual([
+      0n, 1n, 2n, 0n, 1n, 2n,
+      0n, 1n, 2n, 0n, 1n, 2n,
+      0n, 1n, 2n, 0n, 1n, 2n,
+    ]);
+    expect(deltasNoMask.dims).toEqual([2, 1]);
+    expect(Array.from(deltasNoMask.data)).toEqual([0n, 0n]);
   });
 });

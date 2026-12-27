@@ -1,12 +1,15 @@
 """Render and publish the domvox Qwen3.5-0.8B ONNX Model Card with T-19 benchmark results.
 
-Also patches `generation_config.json` (both <|endoftext|> and <|im_end|> stop tokens)
-and `tokenizer_config.json` (embeds `chat_template` so `@huggingface/transformers@^4.3.2`
-can call `tokenizer.apply_chat_template(..., { enable_thinking: false })` directly).
+Also patches:
+- `generation_config.json` (both <|endoftext|> and <|im_end|> stop tokens)
+- `tokenizer_config.json` (embeds `chat_template` so `@huggingface/transformers@^4.3.2`
+  can call `tokenizer.apply_chat_template(..., { enable_thinking: false })` directly)
+- `onnx/model_q4f16.onnx` (resolves symbolic `kv_cache_dim` to concrete `head_dim=256`
+  so Transformers.js v4 allocates valid `past_key_values` tensors for WebGPU GQA)
 
 Credential isolation:
 - Uses packages/eval_pipeline/clients.py::get_hub_api() (HF_HUB_TOKEN only).
-- Resolves the Hub namespace strictly in memory and writes `<hf-user>` everywhere.
+- Uses the public Hugging Face handle `Sor0ush` by default (never logs tokens or secrets).
 """
 
 from __future__ import annotations
@@ -23,8 +26,11 @@ from huggingface_hub import CommitOperationAdd, hf_hub_download
 from packages.eval_pipeline.clients import REPO_ROOT, get_hub_api, load_project_env
 from packages.eval_pipeline.privacy import assert_file_is_pii_safe
 
+DEFAULT_HF_NAMESPACE = "Sor0ush"
 DEFAULT_MODEL_REPO_NAME = "domvox-qwen3.5-0.8b-onnx"
 DEFAULT_DATASET_REPO_NAME = "domvox-traces"
+DEFAULT_MODEL_REPO_ID = f"{DEFAULT_HF_NAMESPACE}/{DEFAULT_MODEL_REPO_NAME}"
+DEFAULT_DATASET_REPO_ID = f"{DEFAULT_HF_NAMESPACE}/{DEFAULT_DATASET_REPO_NAME}"
 STOP_TOKEN_IDS = [248044, 248046]
 
 
@@ -51,14 +57,68 @@ def patch_transformers_js_configs(
     return next_gen, next_tok
 
 
+def patch_onnx_kv_cache_dim_proto(proto: Any, head_dim: int = 256) -> int:
+    """Replace symbolic kv_cache_dim/head_dim params with concrete head_dim in an ONNX proto."""
+    replaced = 0
+    stack = [proto.graph]
+    while stack:
+        graph = stack.pop()
+        for vi in list(graph.input) + list(graph.output) + list(graph.value_info):
+            if not vi.type.HasField("tensor_type"):
+                continue
+            for dim in vi.type.tensor_type.shape.dim:
+                if dim.dim_param in {"kv_cache_dim", "head_dim"}:
+                    dim.ClearField("dim_param")
+                    dim.dim_value = int(head_dim)
+                    replaced += 1
+        for node in getattr(graph, "node", ()):
+            for attr in getattr(node, "attribute", ()):
+                if hasattr(attr, "HasField") and attr.HasField("g"):
+                    stack.append(attr.g)
+                if getattr(attr, "graphs", None):
+                    stack.extend(attr.graphs)
+    return replaced
+
+
+def patch_onnx_kv_cache_dim_file(
+    src_path: Path,
+    dst_path: Path,
+    *,
+    head_dim: int = 256,
+) -> int:
+    """Patch symbolic KV dims in an ONNX graph header while keeping external_data untouched."""
+    import onnx
+
+    proto = onnx.load(str(src_path), load_external_data=False)
+    orig_ext = [
+        (init.name, [(kv.key, kv.value) for kv in init.external_data])
+        for init in proto.graph.initializer
+    ]
+    replaced = patch_onnx_kv_cache_dim_proto(proto, head_dim=head_dim)
+    onnx.save(proto, str(dst_path))
+
+    reloaded = onnx.load(str(dst_path), load_external_data=False)
+    new_ext = [
+        (init.name, [(kv.key, kv.value) for kv in init.external_data])
+        for init in reloaded.graph.initializer
+    ]
+    if new_ext != orig_ext:
+        raise RuntimeError("ONNX external_data initializer metadata changed during kv_cache_dim patch.")
+    return replaced
+
+
 def render_model_card(
     train_result: dict[str, Any],
     benchmark_report: dict[str, Any],
     *,
+    namespace: str = DEFAULT_HF_NAMESPACE,
     model_repo_name: str = DEFAULT_MODEL_REPO_NAME,
     dataset_repo_name: str = DEFAULT_DATASET_REPO_NAME,
 ) -> str:
-    """Render the PII-safe HF Model Card / docs/model_card.md markdown."""
+    """Render the HF Model Card / docs/model_card.md markdown."""
+    resolved_ns = namespace.strip() or DEFAULT_HF_NAMESPACE
+    model_repo_id = f"{resolved_ns}/{model_repo_name}"
+    dataset_repo_id = f"{resolved_ns}/{dataset_repo_name}"
     train_meta = train_result["train"]
     export_meta = train_result["export"]
     summaries = benchmark_report["summaries"]
@@ -126,13 +186,13 @@ def render_model_card(
         "  - table-to-speech\n"
         "  - math-to-speech\n"
         "---\n\n"
-        f"# domvox Qwen3.5-0.8B ONNX (`<hf-user>/{model_repo_name}`)\n\n"
+        f"# domvox Qwen3.5-0.8B ONNX (`{model_repo_id}`)\n\n"
         f"4-bit (`{export_meta['quantization']}`) text-only `Qwen/Qwen3.5-0.8B` fine-tuned with LoRA SFT "
-        f"(completion-only loss, `enable_thinking=False`) on `<hf-user>/{dataset_repo_name}` for 100% "
+        f"(completion-only loss, `enable_thinking=False`) on `{dataset_repo_id}` for 100% "
         "browser-runnable layout-aware Read-Aloud narration of HTML tables and KaTeX/MathML formulas.\n\n"
         "## Training & Export Summary\n\n"
         f"- **Base model:** `{train_meta['base_model']}` (text-only `qwen3_5_text` backbone, no vision tower)\n"
-        f"- **Dataset:** `<hf-user>/{dataset_repo_name}` (multi-teacher verified SFT positives: "
+        f"- **Dataset:** `{dataset_repo_id}` (multi-teacher verified SFT positives: "
         "`Qwen/Qwen4-35B-A3B`, `google/gemma-4-31B-it`, `openai/gpt-oss-120b`, `zai-org/GLM-5.3-Flash`)\n"
         f"- **Training / validation rows:** `{train_meta['train_rows']}` / `{train_meta['val_rows']}` "
         f"(doc-level split, zero doc leakage)\n"
@@ -187,15 +247,18 @@ def render_model_card(
         "> **Runtime notes:** Requires `onnxruntime-web >= 1.33.0-dev.20261112-74f861c52` "
         "(for ORT 1.32 packed-QKV `GatedDeltaNet`) and a WebGPU device advertising `shader-f16` "
         "(Apple Silicon, NVIDIA, AMD, modern Intel Arc; software SwiftShader / WASM builds lack the "
-        "`GatherBlockQuantized` fp16 kernel). On `@huggingface/transformers@4.3.2`, set "
-        "`model.config.vision_config ??= { spatial_merge_size: 2 }` after loading to work around "
-        "`get_rope_index()` reading `vision_config` on text-only `qwen3_5_text` configs.\n\n"
+        "`GatherBlockQuantized` fp16 kernel). `onnx/model_q4f16.onnx` ships with concrete KV cache "
+        "`head_dim = 256` (avoiding symbolic `kv_cache_dim` resolving to `0` in `GroupQueryAttention`). "
+        "On `@huggingface/transformers@4.3.2`, also set "
+        "`model.config.vision_config ??= { spatial_merge_size: 2 }` and override "
+        "`model._get_text_only_rope_index()` to fix the `mrope_position_deltas` sign bug "
+        "(`+ seqLen` instead of `- seqLen`; see `apps/workbench/src/llm/runtimePatch.ts`).\n\n"
         "```js\n"
         'import { AutoModelForCausalLM, AutoTokenizer, env } from "@huggingface/transformers";\n\n'
         "env.allowLocalModels = false;\n"
         "env.useBrowserCache = true;\n"
         "if (env.backends?.onnx?.wasm) env.backends.onnx.wasm.proxy = false;\n\n"
-        f'const modelId = "<hf-user>/{model_repo_name}";\n'
+        f'const modelId = "{model_repo_id}";\n'
         "const tokenizer = await AutoTokenizer.from_pretrained(modelId);\n"
         "const model = await AutoModelForCausalLM.from_pretrained(modelId, {\n"
         '  dtype: "q4f16",\n'
@@ -248,6 +311,7 @@ def update_and_publish_model_card(
     train_result_path: Path | None = None,
     benchmark_report_path: Path | None = None,
     output_path: Path | None = None,
+    namespace: str = DEFAULT_HF_NAMESPACE,
     model_repo_name: str = DEFAULT_MODEL_REPO_NAME,
     dataset_repo_name: str = DEFAULT_DATASET_REPO_NAME,
     push_to_hub: bool = False,
@@ -259,9 +323,11 @@ def update_and_publish_model_card(
 
     train_result = json.loads(resolved_train.read_text(encoding="utf-8"))
     benchmark_report = json.loads(resolved_bench.read_text(encoding="utf-8"))
+    resolved_namespace = namespace.strip() or DEFAULT_HF_NAMESPACE
     markdown = render_model_card(
         train_result,
         benchmark_report,
+        namespace=resolved_namespace,
         model_repo_name=model_repo_name,
         dataset_repo_name=dataset_repo_name,
     )
@@ -269,6 +335,7 @@ def update_and_publish_model_card(
     assert_file_is_pii_safe(resolved_bench)
 
     uploaded_files: list[str] = []
+    patched_onnx_kv_dims = 0
     if push_to_hub:
         if hub_api_override is None:
             load_project_env()
@@ -279,11 +346,31 @@ def update_and_publish_model_card(
         if not hf_hub_token:
             raise ValueError("Required environment variable 'HF_HUB_TOKEN' is missing or empty.")
 
-        namespace = str(api.whoami().get("name", "")).strip()
-        if not namespace:
+        api_namespace = str(api.whoami().get("name", "")).strip()
+        if not api_namespace:
             raise RuntimeError("Could not resolve HF Hub namespace from get_hub_api().whoami().")
-        model_repo_id = f"{namespace}/{model_repo_name}"
+        resolved_namespace = api_namespace
+        model_repo_id = f"{resolved_namespace}/{model_repo_name}"
 
+        hub_markdown = render_model_card(
+            train_result,
+            benchmark_report,
+            namespace=resolved_namespace,
+            model_repo_name=model_repo_name,
+            dataset_repo_name=dataset_repo_name,
+        )
+        if hub_markdown != markdown:
+            markdown = hub_markdown
+            _write_text_atomic(markdown, resolved_out)
+
+        cfg_path = Path(
+            hf_hub_download(
+                repo_id=model_repo_id,
+                filename="config.json",
+                repo_type="model",
+                token=hf_hub_token,
+            )
+        )
         gen_path = Path(
             hf_hub_download(
                 repo_id=model_repo_id,
@@ -308,6 +395,16 @@ def update_and_publish_model_card(
                 token=hf_hub_token,
             )
         )
+        onnx_path = Path(
+            hf_hub_download(
+                repo_id=model_repo_id,
+                filename="onnx/model_q4f16.onnx",
+                repo_type="model",
+                token=hf_hub_token,
+            )
+        )
+        model_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        head_dim = int(model_cfg.get("head_dim") or 256)
         gen_cfg, tok_cfg = patch_transformers_js_configs(
             json.loads(gen_path.read_text(encoding="utf-8")),
             json.loads(tok_path.read_text(encoding="utf-8")),
@@ -338,15 +435,6 @@ def update_and_publish_model_card(
                     path_or_fileobj=str(resolved_bench),
                 ),
             ]
-            api.create_commit(
-                repo_id=model_repo_id,
-                repo_type="model",
-                operations=operations,
-                commit_message=(
-                    "[T-19/T-20] Add held-out 4-way benchmark results to model card "
-                    "and fix Transformers.js eos/chat_template"
-                ),
-            )
             uploaded_files = [
                 "README.md",
                 "generation_config.json",
@@ -354,13 +442,37 @@ def update_and_publish_model_card(
                 "t19_benchmark_report.json",
             ]
 
+            patched_onnx_tmp = tmp_dir / "model_q4f16.onnx"
+            patched_onnx_kv_dims = patch_onnx_kv_cache_dim_file(
+                onnx_path, patched_onnx_tmp, head_dim=head_dim
+            )
+            if patched_onnx_kv_dims > 0:
+                operations.append(
+                    CommitOperationAdd(
+                        path_in_repo="onnx/model_q4f16.onnx",
+                        path_or_fileobj=str(patched_onnx_tmp),
+                    )
+                )
+                uploaded_files.append("onnx/model_q4f16.onnx")
+
+            api.create_commit(
+                repo_id=model_repo_id,
+                repo_type="model",
+                operations=operations,
+                commit_message=(
+                    "[T-20] Update model card with public HF repo ID, fix "
+                    "Transformers.js eos/chat_template, and resolve kv_cache_dim=256"
+                ),
+            )
+
     return {
         "docs_path": str(resolved_out.relative_to(REPO_ROOT))
         if resolved_out.is_relative_to(REPO_ROOT)
         else resolved_out.name,
-        "model_repo_placeholder": f"<hf-user>/{model_repo_name}",
+        "model_repo_id": f"{resolved_namespace}/{model_repo_name}",
         "pushed_to_hub": bool(push_to_hub),
         "uploaded_files": uploaded_files,
+        "patched_onnx_kv_dims": patched_onnx_kv_dims,
         "eos_token_id": STOP_TOKEN_IDS,
     }
 
@@ -368,6 +480,7 @@ def update_and_publish_model_card(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Update docs/model_card.md and HF Hub model card.")
     parser.add_argument("--push-to-hub", action="store_true")
+    parser.add_argument("--namespace", type=str, default=DEFAULT_HF_NAMESPACE)
     parser.add_argument("--model-repo-name", type=str, default=DEFAULT_MODEL_REPO_NAME)
     parser.add_argument("--dataset-repo-name", type=str, default=DEFAULT_DATASET_REPO_NAME)
     parser.add_argument("--output", type=Path, default=None)
@@ -375,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = update_and_publish_model_card(
         output_path=args.output,
+        namespace=args.namespace,
         model_repo_name=args.model_repo_name,
         dataset_repo_name=args.dataset_repo_name,
         push_to_hub=args.push_to_hub,

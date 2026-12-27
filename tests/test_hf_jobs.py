@@ -195,7 +195,9 @@ def test_update_model_card_render_and_patch_configs(
     assert "68.65%" in md
     assert "enable_thinking: false" in md
     assert "eos_token_id: [248044, 248046]" in md
-    assert "<hf-user>/domvox-qwen3.5-0.8b-onnx" in md
+    assert "Sor0ush/domvox-qwen3.5-0.8b-onnx" in md
+    assert "Sor0ush/domvox-traces" in md
+    assert "<hf-user>" not in md
 
     out_path = tmp_path / "model_card.md"
     res = update_and_publish_model_card(
@@ -205,5 +207,65 @@ def test_update_model_card_render_and_patch_configs(
         push_to_hub=False,
     )
     assert res["pushed_to_hub"] is False
+    assert res["model_repo_id"] == "Sor0ush/domvox-qwen3.5-0.8b-onnx"
+    assert res["patched_onnx_kv_dims"] == 0
     assert out_path.is_file()
     assert_file_is_pii_safe(out_path)
+
+
+def test_patch_onnx_kv_cache_dim_helpers() -> None:
+    from packages.training.update_model_card import patch_onnx_kv_cache_dim_proto
+
+    class _FakeDim:
+        def __init__(self, dim_param: str = "", dim_value: int = 0) -> None:
+            self.dim_param = dim_param
+            self.dim_value = dim_value
+
+        def ClearField(self, name: str) -> None:
+            if name == "dim_param":
+                self.dim_param = ""
+
+    class _FakeType:
+        def __init__(self, dims: list[_FakeDim], is_tensor: bool = True) -> None:
+            self._is_tensor = is_tensor
+            self.tensor_type = SimpleNamespace(shape=SimpleNamespace(dim=dims))
+
+        def HasField(self, name: str) -> bool:
+            return name == "tensor_type" and self._is_tensor
+
+    def _make_proto() -> SimpleNamespace:
+        return SimpleNamespace(
+            graph=SimpleNamespace(
+                input=[
+                    SimpleNamespace(
+                        name="past_key_values.3.key",
+                        type=_FakeType([_FakeDim("batch_size"), _FakeDim(dim_value=2), _FakeDim("past_seq"), _FakeDim("kv_cache_dim")]),
+                    ),
+                    SimpleNamespace(
+                        name="past_conv.0",
+                        type=_FakeType([_FakeDim("batch_size"), _FakeDim(dim_value=6144), _FakeDim(dim_value=3)]),
+                    ),
+                ],
+                output=[
+                    SimpleNamespace(
+                        name="present.3.key",
+                        type=_FakeType([_FakeDim("batch_size"), _FakeDim(dim_value=2), _FakeDim("total_seq"), _FakeDim("head_dim")]),
+                    ),
+                ],
+                value_info=[],
+                node=[],
+            )
+        )
+
+    proto_a = _make_proto()
+    assert patch_onnx_kv_cache_dim_proto(proto_a, head_dim=256) == 2
+    assert proto_a.graph.input[0].type.tensor_type.shape.dim[3].dim_param == ""
+    assert proto_a.graph.input[0].type.tensor_type.shape.dim[3].dim_value == 256
+    assert proto_a.graph.input[1].type.tensor_type.shape.dim[1].dim_value == 6144
+    assert proto_a.graph.output[0].type.tensor_type.shape.dim[3].dim_param == ""
+    assert proto_a.graph.output[0].type.tensor_type.shape.dim[3].dim_value == 256
+
+    proto_b = _make_proto()
+    assert hw._resolve_kv_cache_dim_in_graph(proto_b, head_dim=256) == 2
+    assert proto_b.graph.input[0].type.tensor_type.shape.dim[3].dim_value == 256
+    assert proto_b.graph.output[0].type.tensor_type.shape.dim[3].dim_value == 256

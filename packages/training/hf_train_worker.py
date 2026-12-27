@@ -601,6 +601,21 @@ def _iter_external_data_refs(proto: Any) -> list[str]:
     return refs
 
 
+def _resolve_kv_cache_dim_in_graph(proto: Any, head_dim: int) -> int:
+    """Replace symbolic kv_cache_dim/head_dim params with a concrete integer dimension."""
+    replaced = 0
+    for graph in _iter_onnx_graphs(proto.graph):
+        for vi in list(graph.input) + list(graph.output) + list(graph.value_info):
+            if not vi.type.HasField("tensor_type"):
+                continue
+            for dim in vi.type.tensor_type.shape.dim:
+                if dim.dim_param in {"kv_cache_dim", "head_dim"}:
+                    dim.ClearField("dim_param")
+                    dim.dim_value = int(head_dim)
+                    replaced += 1
+    return replaced
+
+
 def _repackage_genai_export_for_transformers_js(
     raw_onnx_dir: Path,
     merged_dir: Path,
@@ -657,6 +672,7 @@ def _repackage_genai_export_for_transformers_js(
                                     if entry.key == "location" and entry.value == old_data_name:
                                         entry.value = new_data_name
 
+    _resolve_kv_cache_dim_in_graph(proto, int(base_config.get("head_dim") or 256))
     (out_onnx_dir / onnx_filename).write_bytes(proto.SerializeToString())
     del proto
     gc.collect()

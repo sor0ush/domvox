@@ -1,5 +1,6 @@
 import type { BlockKind, ReadingMode, SegmentBlock } from "../../../../contracts/schema.ts";
 
+export const DEFAULT_STUDENT_MODEL_ID = "Sor0ush/domvox-qwen3.5-0.8b-onnx";
 export const STUDENT_PROMPT_URI = "prompts:/student-system-prompt/1";
 export const STUDENT_QUANTIZATION = "q4f16";
 export const STUDENT_EOS_TOKEN_IDS = [248044, 248046] as const;
@@ -73,10 +74,9 @@ export function cleanStudentOutput(text: string): string {
 }
 
 export function buildSafeStudentArtifactId(modelId: string): string {
-  const trimmed = modelId.trim();
-  if (!trimmed) {
-    return `onnx:student@${STUDENT_QUANTIZATION}`;
+  const normalized = modelId.trim().replace(/^\/+|\/+$/g, "");
+  if (!normalized) {
+    return `onnx:${DEFAULT_STUDENT_MODEL_ID}@${STUDENT_QUANTIZATION}`;
   }
-  const repoOnly = trimmed.split("/").filter(Boolean).pop() ?? trimmed;
-  return `onnx:${repoOnly}@${STUDENT_QUANTIZATION}`;
+  return `onnx:${normalized}@${STUDENT_QUANTIZATION}`;
 }

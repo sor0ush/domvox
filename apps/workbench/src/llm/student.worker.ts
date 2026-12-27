@@ -1,4 +1,4 @@
-import { AutoModelForCausalLM, AutoTokenizer, env } from "@huggingface/transformers";
+import { AutoModelForCausalLM, AutoTokenizer, Tensor, env } from "@huggingface/transformers";
 import {
   STUDENT_EOS_TOKEN_IDS,
   STUDENT_QUANTIZATION,
@@ -11,6 +11,7 @@ import type {
   StudentProgressEvent,
   StudentWorkerToMainMessage,
 } from "./protocol.ts";
+import { patchQwen35Runtime, type PatchableQwen35Model } from "./runtimePatch.ts";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -43,8 +44,7 @@ interface TensorLike {
   tolist(): unknown;
 }
 
-interface CausalLmLike {
-  config?: { vision_config?: { spatial_merge_size?: number } };
+interface CausalLmLike extends PatchableQwen35Model {
   generate(options: Record<string, unknown>): Promise<TensorLike>;
   dispose?: () => Promise<void>;
 }
@@ -157,11 +157,10 @@ async function ensureLoaded(modelId: string): Promise<void> {
         activeBackend = "WASM";
       }
 
-      // Workaround: @huggingface/transformers@4.3.2 reads config.vision_config.spatial_merge_size
-      // unconditionally inside Qwen3_5 get_rope_index() even for text-only qwen3_5_text models.
-      if (loadedModel.config && !loadedModel.config.vision_config) {
-        loadedModel.config.vision_config = { spatial_merge_size: 2 };
-      }
+      patchQwen35Runtime(
+        loadedModel,
+        (dtype, data, dims) => new Tensor(dtype, data, dims),
+      );
       tokenizer = tok;
       model = loadedModel;
     } catch (err) {
