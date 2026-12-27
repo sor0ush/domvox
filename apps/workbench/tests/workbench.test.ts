@@ -7,6 +7,7 @@ import {
   encodeWav16BitMono,
   mergePcmBuffers,
 } from "../src/audio/wavEncoder.ts";
+import { PlaybackQueueController } from "../src/audio/player.ts";
 import {
   ensureTerminalPunctuation,
   stripArticleNoise,
@@ -65,6 +66,7 @@ import {
   wrapWithLanguageTag,
 } from "../src/tts/adapter.ts";
 import {
+  TtsManager,
   buildSynthesisCacheKey,
   computeLookaheadIndices,
 } from "../src/tts/ttsManager.ts";
@@ -849,5 +851,115 @@ describe("Student ONNX prompt, guardrail, and look-ahead helpers", () => {
     expect(fresh.keys()).toEqual([
       "https://huggingface.co/Supertone/supertonic-3/resolve/main/config.json",
     ]);
+  });
+
+  test("TtsManager.cancelPending drops stale queued items while preserving keepSegmentId", async () => {
+    const statuses: Array<[string, string]> = [];
+    const manager = new TtsManager({
+      onSegmentStatus: (segmentId, status) => {
+        statuses.push([segmentId, status]);
+      },
+    });
+    const priv = manager as unknown as {
+      queue: Array<{ segmentId: string; reject: (err: Error) => void }>;
+      statuses: Map<string, string>;
+    };
+    const rejected: string[] = [];
+    priv.queue.push(
+      { segmentId: "seg-002", reject: () => rejected.push("seg-002") },
+      { segmentId: "seg-010", reject: () => rejected.push("seg-010") },
+      { segmentId: "seg-003", reject: () => rejected.push("seg-003") },
+    );
+    priv.statuses.set("seg-002", "queued");
+    priv.statuses.set("seg-010", "queued");
+    priv.statuses.set("seg-003", "queued");
+
+    manager.cancelPending("seg-010");
+    expect(rejected).toEqual(["seg-003", "seg-002"]);
+    expect(priv.queue.map((item) => item.segmentId)).toEqual(["seg-010"]);
+    expect(manager.getStatus("seg-002")).toBe("idle");
+    expect(manager.getStatus("seg-003")).toBe("idle");
+    expect(manager.getStatus("seg-010")).toBe("queued");
+    expect(statuses.some(([id, st]) => id === "seg-002" && st === "idle")).toBe(true);
+  });
+
+  test("PlaybackQueueController pauses cleanly during gapTimer and loading, and rewinds", async () => {
+    const states: string[] = [];
+    const manager = new TtsManager();
+    let cancelled = 0;
+    const origCancel = manager.cancelPending.bind(manager);
+    manager.cancelPending = (keepId?: string) => {
+      cancelled += 1;
+      origCancel(keepId);
+    };
+
+    const items = [
+      { segmentId: "seg-001", text: "First segment.", kind: "prose" as const },
+      { segmentId: "seg-002", text: "Second segment.", kind: "prose" as const },
+    ];
+    const controller = new PlaybackQueueController(manager, {
+      getItems: () => items,
+      getSettings: () => ({
+        language: "en",
+        voice: "amelia",
+        steps: 5,
+        speed: 1,
+        pauseMs: 200,
+      }),
+      onStateChange: (st) => {
+        states.push(st);
+      },
+      onActiveSegmentChange: () => {},
+    });
+
+    const priv = controller as unknown as {
+      state: string;
+      activeIndex: number;
+      pausedOffsetSec: number;
+      gapTimer: ReturnType<typeof setTimeout> | null;
+      activeSource: object | null;
+      activeAudioEl: { currentTime: number } | null;
+      playSegmentAt: (idx: number) => Promise<void>;
+    };
+
+    // 1. Pause during inter-segment gapTimer transitions straight to paused and clears timer.
+    let gapFired = false;
+    priv.state = "playing";
+    priv.activeIndex = 0;
+    priv.activeSource = null;
+    priv.activeAudioEl = null;
+    priv.gapTimer = setTimeout(() => {
+      gapFired = true;
+    }, 50);
+    controller.pause();
+    expect(controller.getState()).toBe("paused");
+    expect(priv.gapTimer).toBeNull();
+    expect(cancelled).toBeGreaterThanOrEqual(1);
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(gapFired).toBe(false);
+
+    // 2. Pause during loading transitions to paused and play() replays the active segment.
+    priv.state = "loading";
+    priv.activeIndex = 1;
+    controller.pause();
+    expect(controller.getState()).toBe("paused");
+
+    let replayedIdx = -1;
+    priv.playSegmentAt = async (idx: number) => {
+      replayedIdx = idx;
+    };
+    await controller.play();
+    expect(replayedIdx).toBe(1);
+
+    // 3. Rewind(5) subtracts 5s within segment when paused past 1.5s, and jumps back near 0s.
+    priv.state = "paused";
+    priv.activeIndex = 1;
+    priv.pausedOffsetSec = 8;
+    controller.rewind(5);
+    expect(priv.pausedOffsetSec).toBe(3);
+
+    priv.pausedOffsetSec = 0.5;
+    controller.rewind(5);
+    expect(controller.getActiveIndex()).toBe(0);
   });
 });

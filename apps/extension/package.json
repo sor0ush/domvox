@@ -1,0 +1,25 @@
+{
+  "name": "domvox-extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bun run scripts/build.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "onnxruntime-web": "1.33.0-dev.20261112-74f861c52",
+    "pdfjs-dist": "^5.4.149"
+  },
+  "overrides": {
+    "onnxruntime-web": "1.33.0-dev.20261112-74f861c52"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.24",
+    "happy-dom": "^21.0.4",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
+  }
+}

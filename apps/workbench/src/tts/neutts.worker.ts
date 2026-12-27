@@ -42,7 +42,10 @@ interface NeuTtsWasmModule {
 
 interface NeuTtsFactoryModule {
   default: (options: {
-    wasmBinary: Uint8Array;
+    instantiateWasm?: (
+      imports: WebAssembly.Imports,
+      successCallback: (instance: WebAssembly.Instance, module?: WebAssembly.Module) => void,
+    ) => WebAssembly.Exports;
     locateFile: (file: string) => string;
     onAudio: (pcm: Float32Array) => void;
   }) => Promise<NeuTtsWasmModule>;
@@ -220,13 +223,22 @@ class NeuTtsWorkerAdapter implements TtsEngineAdapter {
           "neutts-web.wasm",
           onProgress,
         );
-        const mod = (await import(
-          /* @vite-ignore */ NEUTTS_ENGINE_MODULE_URL
-        )) as NeuTtsFactoryModule;
+        const wasmModule = await WebAssembly.compile(wasmBytes.slice().buffer);
+        const isExtensionContext =
+          typeof self !== "undefined" && self.location?.protocol === "chrome-extension:";
+        const moduleUrl = isExtensionContext
+          ? new URL("/vendor/neutts/neutts-web.mjs", self.location.origin).href
+          : NEUTTS_ENGINE_MODULE_URL;
+        const mod = (await import(/* @vite-ignore */ moduleUrl)) as NeuTtsFactoryModule;
         const createEngine = mod.default;
 
         const engine = await createEngine({
-          wasmBinary: wasmBytes,
+          instantiateWasm: (imports, successCallback) => {
+            void WebAssembly.instantiate(wasmModule, imports).then((instance) => {
+              successCallback(instance, wasmModule);
+            });
+            return {};
+          },
           locateFile: (file: string) => new URL(file, NEUTTS_ENGINE_MODULE_URL).href,
           onAudio: (pcm: Float32Array) => {
             this.currentChunkAudio.push(pcm.slice());

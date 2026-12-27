@@ -1,7 +1,7 @@
 import type { BlockKind } from "../../../../contracts/schema.ts";
 import type { TtsManager, TtsSettings } from "../tts/ttsManager.ts";
 import { computeLookaheadIndices } from "../tts/ttsManager.ts";
-import { computeInterSegmentPauseMs } from "./wavEncoder.ts";
+import { computeInterSegmentPauseMs, encodeWav16BitMono } from "./wavEncoder.ts";
 
 export type PlaybackState = "idle" | "loading" | "playing" | "paused";
 
@@ -28,6 +28,9 @@ export class PlaybackQueueController {
   private audioCtx: AudioContext | null = null;
   private activeSource: AudioBufferSourceNode | null = null;
   private activeBuffer: AudioBuffer | null = null;
+  private activeAudioEl: HTMLAudioElement | null = null;
+  private activeAudioUrl: string | null = null;
+  private activeEntry: { pcm: Float32Array; sampleRate: number } | null = null;
   private gapTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 
   private state: PlaybackState = "idle";
@@ -79,6 +82,32 @@ export class PlaybackQueueController {
     }
   }
 
+  private revokeActiveAudioUrl(): void {
+    if (this.activeAudioUrl) {
+      try {
+        URL.revokeObjectURL(this.activeAudioUrl);
+      } catch {
+        // Ignore URL cleanup errors.
+      }
+      this.activeAudioUrl = null;
+    }
+  }
+
+  private async resumeContextWithTimeout(ctx: AudioContext, timeoutMs = 1200): Promise<boolean> {
+    if (ctx.state === "running") return true;
+    try {
+      await Promise.race([
+        ctx.resume(),
+        new Promise<void>((resolve) => {
+          globalThis.setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } catch {
+      return false;
+    }
+    return (ctx as { state: AudioContextState }).state === "running";
+  }
+
   private accumulateElapsed(segmentId: string | null, startSec: number): void {
     if (!segmentId || !this.audioCtx) return;
     const elapsedMs = Math.max(0, (this.audioCtx.currentTime - startSec) * 1000);
@@ -111,6 +140,28 @@ export class PlaybackQueueController {
         // Safe cleanup.
       }
     }
+    if (this.activeAudioEl) {
+      const audioEl = this.activeAudioEl;
+      audioEl.onended = null;
+      audioEl.onerror = null;
+      this.activeAudioEl = null;
+      if (accumulate && Number.isFinite(audioEl.currentTime) && audioEl.currentTime > 0) {
+        const items = this.callbacks.getItems();
+        const segId = items[this.activeIndex]?.segmentId ?? null;
+        if (segId) {
+          const prevMs = this.listenedMsBySegId.get(segId) ?? 0;
+          const nextMs = prevMs + Math.max(0, audioEl.currentTime * 1000);
+          this.listenedMsBySegId.set(segId, nextMs);
+          this.callbacks.onListenedDurationChange?.(segId, Math.round(nextMs));
+        }
+      }
+      try {
+        audioEl.pause();
+      } catch {
+        // Safe cleanup.
+      }
+    }
+    this.revokeActiveAudioUrl();
   }
 
   private setState(state: PlaybackState, errorMessage?: string): void {
@@ -122,21 +173,32 @@ export class PlaybackQueueController {
     const items = this.callbacks.getItems();
     if (items.length === 0) return;
 
-    // Resume from paused offset on the same segment.
+    // Resume from paused offset on the same segment (or replay segment if paused while loading/in gap).
     if (
       targetIndex === undefined &&
       this.state === "paused" &&
-      this.activeBuffer &&
       this.activeIndex >= 0 &&
       this.activeIndex < items.length
     ) {
-      const runId = ++this.playRunId;
-      const ctx = this.ensureAudioContext();
-      if (ctx.state === "suspended") {
-        await ctx.resume();
+      if (this.activeBuffer || this.activeEntry) {
+        const runId = ++this.playRunId;
+        const ctx = this.ensureAudioContext();
+        const isRunning = await this.resumeContextWithTimeout(ctx);
+        if (runId !== this.playRunId) return;
+        if (isRunning && this.activeBuffer) {
+          this.startBufferSource(this.activeIndex, this.activeBuffer, this.pausedOffsetSec, runId);
+        } else if (this.activeEntry) {
+          await this.startHtmlAudioFallback(
+            this.activeIndex,
+            this.activeEntry.pcm,
+            this.activeEntry.sampleRate,
+            this.pausedOffsetSec,
+            runId,
+          );
+        }
+        return;
       }
-      if (runId !== this.playRunId) return;
-      this.startBufferSource(this.activeIndex, this.activeBuffer, this.pausedOffsetSec, runId);
+      await this.playSegmentAt(this.activeIndex);
       return;
     }
 
@@ -160,10 +222,12 @@ export class PlaybackQueueController {
     const runId = ++this.playRunId;
     this.teardownSource(true);
     this.activeBuffer = null;
+    this.activeEntry = null;
     this.pausedOffsetSec = 0;
     this.activeIndex = index;
 
     const currentItem = items[index];
+    this.ttsManager.cancelPending(currentItem.segmentId);
     this.callbacks.onActiveSegmentChange(index, currentItem.segmentId);
     this.setState("loading");
 
@@ -203,10 +267,6 @@ export class PlaybackQueueController {
 
       prefetchAllowed(this.callbacks.getItems());
 
-      const ctx = this.ensureAudioContext();
-      if (ctx.state === "suspended") {
-        await ctx.resume();
-      }
       const entry = await this.ttsManager.synthesizeSegment(
         currentItem.segmentId,
         textToSpeak,
@@ -220,15 +280,26 @@ export class PlaybackQueueController {
         return;
       }
 
-      const audioBuffer = ctx.createBuffer(1, entry.pcm.length, entry.sampleRate);
-      const copy = new Float32Array(entry.pcm);
-      audioBuffer.copyToChannel(copy, 0);
-      this.activeBuffer = audioBuffer;
-      this.pausedOffsetSec = 0;
+      this.activeEntry = { pcm: entry.pcm, sampleRate: entry.sampleRate };
+      const ctx = this.ensureAudioContext();
+      const isRunning = await this.resumeContextWithTimeout(ctx);
+      if (runId !== this.playRunId) return;
 
       // Ensure look-ahead stays primed right as playback begins.
       prefetchAllowed(this.callbacks.getItems());
-      this.startBufferSource(index, audioBuffer, 0, runId);
+
+      if (isRunning) {
+        const audioBuffer = ctx.createBuffer(1, entry.pcm.length, entry.sampleRate);
+        const copy = new Float32Array(entry.pcm);
+        audioBuffer.copyToChannel(copy, 0);
+        this.activeBuffer = audioBuffer;
+        this.pausedOffsetSec = 0;
+        this.startBufferSource(index, audioBuffer, 0, runId);
+      } else {
+        this.activeBuffer = null;
+        this.pausedOffsetSec = 0;
+        await this.startHtmlAudioFallback(index, entry.pcm, entry.sampleRate, 0, runId);
+      }
     } catch (err) {
       if (runId !== this.playRunId) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -265,6 +336,64 @@ export class PlaybackQueueController {
     source.start(0, safeOffset);
   }
 
+  private async startHtmlAudioFallback(
+    index: number,
+    pcm: Float32Array,
+    sampleRate: number,
+    offsetSec: number,
+    runId: number,
+  ): Promise<void> {
+    const wavBytes = encodeWav16BitMono(pcm, sampleRate);
+    const blob = new Blob([wavBytes], { type: "audio/wav" });
+    const url = URL.createObjectURL(blob);
+    const audioEl = new Audio(url);
+    audioEl.preload = "auto";
+    if (offsetSec > 0) {
+      audioEl.currentTime = offsetSec;
+    }
+
+    this.activeAudioEl = audioEl;
+    this.activeAudioUrl = url;
+
+    audioEl.onended = () => {
+      if (runId !== this.playRunId) return;
+      const items = this.callbacks.getItems();
+      const segId = items[index]?.segmentId ?? null;
+      if (segId && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+        const nextMs = (this.listenedMsBySegId.get(segId) ?? 0) + audioEl.duration * 1000;
+        this.listenedMsBySegId.set(segId, nextMs);
+        this.callbacks.onListenedDurationChange?.(segId, Math.round(nextMs));
+      }
+      this.activeAudioEl = null;
+      this.revokeActiveAudioUrl();
+      this.pausedOffsetSec = 0;
+      this.scheduleNext(index, runId);
+    };
+
+    audioEl.onerror = () => {
+      if (runId !== this.playRunId) return;
+      this.activeAudioEl = null;
+      this.revokeActiveAudioUrl();
+      this.setState("idle", "HTMLAudioElement fallback failed to play synthesized audio.");
+    };
+
+    try {
+      await audioEl.play();
+      if (runId !== this.playRunId) {
+        audioEl.pause();
+        this.revokeActiveAudioUrl();
+        return;
+      }
+      this.setState("playing");
+    } catch (err) {
+      if (runId !== this.playRunId) return;
+      this.activeAudioEl = null;
+      this.revokeActiveAudioUrl();
+      const message = err instanceof Error ? err.message : String(err);
+      this.setState("idle", message);
+    }
+  }
+
   private scheduleNext(currentIndex: number, runId: number): void {
     const items = this.callbacks.getItems();
     const nextIndex = currentIndex + 1;
@@ -297,17 +426,84 @@ export class PlaybackQueueController {
       this.setState("paused");
       return;
     }
+    if (this.state === "playing" && this.activeAudioEl) {
+      this.pausedOffsetSec = Math.max(0, this.activeAudioEl.currentTime || 0);
+      this.playRunId += 1;
+      this.teardownSource(true);
+      this.setState("paused");
+      return;
+    }
+    if (this.state === "playing") {
+      // Paused during inter-segment gapTimer.
+      this.playRunId += 1;
+      this.clearGapTimer();
+      this.ttsManager.cancelPending();
+      this.setState("paused");
+      return;
+    }
     if (this.state === "loading") {
       this.playRunId += 1;
       this.clearGapTimer();
-      this.setState("idle");
+      this.ttsManager.cancelPending();
+      this.setState(this.activeIndex >= 0 ? "paused" : "idle");
+    }
+  }
+
+  rewind(seconds = 5): void {
+    const items = this.callbacks.getItems();
+    if (items.length === 0 || this.activeIndex < 0) return;
+
+    let currentOffsetSec = this.pausedOffsetSec;
+    if (this.state === "playing" && this.audioCtx && this.activeSource) {
+      currentOffsetSec =
+        this.pausedOffsetSec + Math.max(0, this.audioCtx.currentTime - this.segmentStartedAtCtxTime);
+    } else if (this.activeAudioEl && Number.isFinite(this.activeAudioEl.currentTime)) {
+      currentOffsetSec = Math.max(0, this.activeAudioEl.currentTime);
+    }
+
+    if (currentOffsetSec <= 1.5 && this.activeIndex > 0) {
+      const shouldPlay = this.state === "playing" || this.state === "loading";
+      this.selectSegment(this.activeIndex - 1, shouldPlay);
+      return;
+    }
+
+    const targetSec = Math.max(0, currentOffsetSec - seconds);
+    if (this.state === "playing") {
+      const runId = ++this.playRunId;
+      this.teardownSource(true);
+      this.pausedOffsetSec = targetSec;
+      if (this.activeBuffer && this.audioCtx && this.audioCtx.state === "running") {
+        this.startBufferSource(this.activeIndex, this.activeBuffer, targetSec, runId);
+      } else if (this.activeEntry) {
+        void this.startHtmlAudioFallback(
+          this.activeIndex,
+          this.activeEntry.pcm,
+          this.activeEntry.sampleRate,
+          targetSec,
+          runId,
+        );
+      } else {
+        void this.playSegmentAt(this.activeIndex);
+      }
+      return;
+    }
+
+    this.pausedOffsetSec = targetSec;
+    if (this.activeAudioEl) {
+      try {
+        this.activeAudioEl.currentTime = targetSec;
+      } catch {
+        // Ignore seek errors on inactive audio element.
+      }
     }
   }
 
   stop(): void {
     this.playRunId += 1;
+    this.ttsManager.cancelPending();
     this.teardownSource(true);
     this.activeBuffer = null;
+    this.activeEntry = null;
     this.pausedOffsetSec = 0;
     this.setState("idle");
   }
@@ -316,6 +512,7 @@ export class PlaybackQueueController {
     const items = this.callbacks.getItems();
     if (items.length === 0) return;
     const clamped = Math.max(0, Math.min(items.length - 1, index));
+    this.ttsManager.cancelPending(items[clamped].segmentId);
     if (autoPlay) {
       void this.playSegmentAt(clamped);
       return;

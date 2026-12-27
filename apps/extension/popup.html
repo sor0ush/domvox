@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DomVox — Read Aloud</title>
+    <link rel="stylesheet" href="./src/popup/popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <div class="title-row">
+          <h1>DomVox</h1>
+          <span class="pill" id="pill-tts">TTS Idle</span>
+        </div>
+        <div class="sub-row">
+          <span class="sub">Layout-aware local Read Aloud</span>
+          <span class="pill muted" id="pill-student">Student Idle</span>
+        </div>
+      </header>
+
+      <section id="pdf-banner" class="banner hidden">
+        <span>PDF detected in active tab.</span>
+        <button id="btn-open-pdf" class="btn small primary">Open in PDF Reader</button>
+      </section>
+
+      <section id="reading-tab-bar" class="reading-tab hidden">
+        <div class="reading-tab-info">
+          <span id="rt-dot" class="status-dot"></span>
+          <div class="reading-tab-text">
+            <span id="rt-label" class="rt-label">Playing tab</span>
+            <span id="rt-title" class="rt-title"></span>
+          </div>
+        </div>
+        <button id="btn-goto-tab" class="btn small">Go to Tab ↗</button>
+      </section>
+
+      <section class="primary-actions">
+        <button id="btn-read" class="btn primary wide">Read Article</button>
+        <div class="transport">
+          <button id="btn-prev" class="btn" title="Previous segment">Prev</button>
+          <button id="btn-rewind" class="btn" title="Rewind 5 seconds">-5s</button>
+          <button id="btn-play-pause" class="btn" title="Play / Pause / Resume">Play</button>
+          <button id="btn-next" class="btn" title="Next segment">Next</button>
+          <button id="btn-stop" class="btn danger" title="Stop">Stop</button>
+        </div>
+      </section>
+
+      <section class="card now-playing">
+        <div class="meta-row">
+          <span id="np-progress">Ready</span>
+          <div class="chips">
+            <span class="chip" id="np-kind">—</span>
+            <span class="chip teal" id="np-source">Direct</span>
+          </div>
+        </div>
+        <p id="np-text" class="preview">Click Read Article, or highlight text / right-click any table or equation.</p>
+        <div id="fallback-box" class="fallback-box hidden">
+          <span id="fallback-reason" class="fallback-reason"></span>
+          <div class="fallback-actions">
+            <button id="btn-override-student" class="btn small">Use Student anyway</button>
+            <button id="btn-retry-student" class="btn small">Retry</button>
+          </div>
+        </div>
+        <p id="np-error" class="error hidden"></p>
+      </section>
+
+      <section class="card settings">
+        <div class="grid-2">
+          <label>
+            Mode
+            <select id="sel-mode">
+              <option value="detailed">Detailed</option>
+              <option value="summary">Summary</option>
+            </select>
+          </label>
+          <label>
+            TTS Engine
+            <select id="sel-engine">
+              <option value="neutts-mini-1-wasm">NeuTTS Mini 1</option>
+              <option value="supertonic-3-onnx">Supertonic 3</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label>
+            Voice
+            <select id="sel-voice"></select>
+          </label>
+          <label>
+            Language
+            <select id="sel-language"></select>
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label>
+            Pause (ms)
+            <input id="inp-pause" type="number" min="0" max="1500" step="20" />
+          </label>
+          <label id="wrap-speed">
+            Speed (Supertonic)
+            <input id="inp-speed" type="number" min="0.7" max="1.5" step="0.05" />
+          </label>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="chk-student" type="checkbox" />
+          <span>Use Student ONNX rewriter for tables &amp; math</span>
+        </label>
+
+        <div class="model-row">
+          <input id="inp-student-model" type="text" placeholder="HF repo ID (q4 ONNX)" />
+          <button id="btn-load-student" class="btn small">Preload</button>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <button id="btn-reader" class="link-btn">Open PDF / Markdown Reader</button>
+        <span class="hint">Alt+Shift+R</span>
+      </footer>
+    </main>
+    <script type="module" src="./src/popup/popup.ts"></script>
+  </body>
+</html>

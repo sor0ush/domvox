@@ -82,9 +82,25 @@ function getElementChildren(el: Element): Element[] {
   return Array.from(el.children);
 }
 
-function isHiddenKatexHtml(el: Element): boolean {
+function isHiddenMathDuplicate(el: Element): boolean {
   if (el.classList.contains("katex-html")) return true;
   if (el.getAttribute("aria-hidden") === "true" && el.closest(".katex") !== null) {
+    return true;
+  }
+  const tagUpper = el.tagName.toUpperCase();
+  // MathJax v3: keep <mjx-assistive-mml><math>...</math>, skip visual <mjx-math>/<svg>.
+  if (tagUpper === "MJX-MATH") return true;
+  const mjxContainer = el.closest("mjx-container");
+  if (mjxContainer !== null && tagUpper === "SVG") {
+    if (mjxContainer.querySelector("mjx-assistive-mml math") !== null) return true;
+  }
+  // MathJax v2: keep .MathJax_MathML / assistive MathML, skip visual preview spans.
+  if (
+    el.classList.contains("MathJax_Preview") ||
+    el.classList.contains("MathJax_SVG") ||
+    (el.classList.contains("MathJax") &&
+      (el.parentElement?.querySelector("math, .MathJax_MathML, .MJX_Assistive_MathML") !== null))
+  ) {
     return true;
   }
   return false;
@@ -220,7 +236,7 @@ function collectCleanText(node: Node, out: string[]): void {
   const el = node as Element;
   const tagUpper = el.tagName.toUpperCase();
   if (SKIP_TAGS.has(tagUpper)) return;
-  if (isHiddenKatexHtml(el)) return;
+  if (isHiddenMathDuplicate(el)) return;
   if (tagUpper === "SUP") {
     const supText = normalizeWhitespace(el.textContent ?? "");
     if (!supText || FOOTNOTE_SUP_RE.test(supText)) return;

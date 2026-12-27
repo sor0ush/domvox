@@ -9,15 +9,35 @@ import {
 import type {
   StudentMainToWorkerMessage,
   StudentProgressEvent,
+  StudentRewriteDiagnostics,
   StudentWorkerToMainMessage,
 } from "./protocol.ts";
-import { patchQwen35Runtime, type PatchableQwen35Model } from "./runtimePatch.ts";
+import {
+  evictStaleModelCacheEntries,
+  patchQwen35Runtime,
+  type BrowserCacheLike,
+  type PatchableQwen35Model,
+} from "./runtimePatch.ts";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
-const onnxEnv = env.backends?.onnx as { wasm?: { proxy?: boolean } } | undefined;
+const isExtensionContext =
+  typeof self !== "undefined" && self.location?.protocol === "chrome-extension:";
+const onnxEnv = env.backends?.onnx as
+  | { wasm?: { proxy?: boolean; numThreads?: number; wasmPaths?: string | { mjs?: string; wasm?: string } } }
+  | undefined;
 if (onnxEnv?.wasm) {
   onnxEnv.wasm.proxy = false;
+  if (isExtensionContext) {
+    // MV3 CSP disallows remote CDN scripts and blob: JS dynamic imports.
+    const ortBase = new URL("/ort/", self.location.origin).href;
+    (env as { useWasmCache?: boolean }).useWasmCache = false;
+    onnxEnv.wasm.numThreads = 1;
+    onnxEnv.wasm.wasmPaths = {
+      mjs: `${ortBase}ort-wasm-simd-threaded.asyncify.mjs`,
+      wasm: `${ortBase}ort-wasm-simd-threaded.asyncify.wasm`,
+    };
+  }
 }
 
 interface WorkerGlobalLike {

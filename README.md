@@ -32,6 +32,27 @@ Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygie
 - **By slice (`finetuned_onnx` Judge / NP):** `table_detailed` `79.6% / 86.0%`, `math_detailed` `64.3% / 97.6%`, `table_summary` `52.0% / 90.0%`.
 - **By holdout cohort (`finetuned_onnx` Judge / NP):** `generated_holdout` (`153`) `75.2% / 94.1%`, unseen hand-crafted `starter_holdout` (`32`) `37.5% / 68.8%` (vs. base `12.5%`).
 
+## Desktop Chrome Extension (`apps/extension/`, Manifest V3)
+
+Apply DomVox directly on real web articles, Markdown pages, PDFs, and highlighted selections without forking legacy Read Aloud:
+
+- **Article extraction (`src/content/articleExtractor.ts`):** Non-destructive live-DOM scorer that isolates the main article and filters `<nav>`, `<aside>`, footers, cookie banners, ads, newsletters, sidebars, comments, high link-density widgets, hidden nodes, and layout tables while keeping structured `<table>`s, KaTeX, MathML, and MathJax v2/v3 equations intact.
+- **Selection & single-element reading (`src/content/selectionExtractor.ts`):** Highlighting text reads strictly the selected substring (or keeps spanned tables/equations intact with `surrounding_context`). Right-click offers **Read article**, **Read selection**, **Read from here**, and **Read this element only**.
+- **Markdown & PDF support (`src/content/markdownExtractor.ts`, `src/content/pdfDetector.ts`, `reader.html`):** Unrendered `.md` pages are parsed directly (GFM tables + `$$...$$` math); if a Markdown viewer extension is installed and renders HTML, DomVox seamlessly reads the rendered DOM with live highlighting. Web PDF.js `.textLayer` pages work inline; Chrome native PDFs open in **DomVox Document Reader** (`reader.html`), which also accepts drag-and-dropped local `.pdf`, `.md`, `.html`, and `.txt` files.
+- **MV3 Offscreen Engine (`offscreen.html`):** Runs `student.worker.ts` (Qwen3.5-0.8B `q4` ONNX, WebGPU with WASM fallback, auto-evicting stale `q4f16` caches) and `neutts.worker.ts` / `supertonic.worker.ts` on the `chrome-extension://` origin with local bundled ORT/NeuTTS/PDF.js assets (`'wasm-unsafe-eval'`, zero CDN JS), shared Cache API weights, background warmup when structured blocks exist, automatic idle VRAM unload (10 min), and JS baseline guardrail fallback with override/retry controls.
+
+```bash
+cd apps/extension
+bun install
+bun run typecheck && bun test && bun run build
+```
+
+Load in Chrome:
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Click **Load unpacked** and select `apps/extension/dist`.
+3. Visit any article, `.md`, or `.pdf` page and click the **DomVox** toolbar icon (or press `Alt+Shift+R`, or right-click → **DomVox: ...**).
+4. Optional for local `file://` `.md`/`.pdf` pages: enable **Allow access to file URLs** on the DomVox card in `chrome://extensions`.
+
 ## Quickstart (Zero Docker)
 
 ```bash

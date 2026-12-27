@@ -23,6 +23,11 @@ import type { MainToWorkerMessage, WorkerToMainMessage } from "./protocol.ts";
 
 // Running inside a dedicated Web Worker; nested ORT proxy workers hang in Vite.
 ort.env.wasm.proxy = false;
+if (typeof self !== "undefined" && self.location?.protocol === "chrome-extension:") {
+  // MV3 CSP forbids loading ORT WASM/JSEP loaders from remote CDNs.
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.wasmPaths = new URL("/ort/", self.location.origin).href;
+}
 
 const ASSET_CACHE_NAME = "domvox-supertonic-3-v1";
 

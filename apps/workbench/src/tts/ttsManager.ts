@@ -449,6 +449,21 @@ export class TtsManager {
     }
   }
 
+  cancelPending(keepSegmentId?: string): void {
+    for (let i = this.queue.length - 1; i >= 0; i -= 1) {
+      const item = this.queue[i];
+      if (keepSegmentId && item.segmentId === keepSegmentId) {
+        continue;
+      }
+      this.queue.splice(i, 1);
+      if (this.statuses.get(item.segmentId) === "queued") {
+        this.statuses.set(item.segmentId, "idle");
+        this.callbacks.onSegmentStatus?.(item.segmentId, "idle");
+      }
+      item.reject(new Error("Synthesis cancelled."));
+    }
+  }
+
   invalidateSegment(segmentId: string): void {
     this.cache.delete(segmentId);
     this.errors.delete(segmentId);
