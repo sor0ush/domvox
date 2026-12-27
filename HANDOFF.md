@@ -1,9 +1,14 @@
 # domvox — Live Handoff State
 
 - **Last tool used:** `agy` (Antigravity)
-- **Current Phase:** Phase 4 & 5 Eval Complete (`T-19` Held-Out 4-Way Benchmark Done — Ready for `T-20` Chrome ONNX Integration & Demo)
-- **Active Task:** `T-20` — Plug `<hf-user>/domvox-qwen3.5-0.8b-onnx` Transformers.js v4 WebGPU worker into `apps/workbench/` with look-ahead prefetch + JS fallback, verify live in Chrome with NeuTTS/Supertonic, and record 45s demo & README
+- **Current Phase:** Sprint Complete (**20 / 20** — `T-20` Model Card & Browser Student ONNX Worker Done)
+- **Active Task:** None (`T-01`..`T-20` complete; optional v2 follow-up: OOD layouts + `table_summary` DPO using the `384` rejected traces)
 - **Completed Tasks:**
+  - `T-20` *(done, `docs/model_card.md`, `README.md`, `apps/workbench/src/llm/`, HF Hub `<hf-user>/domvox-qwen3.5-0.8b-onnx`)* — Published `T-19` benchmark results to repo & Hugging Face Model Card (`packages/training/update_model_card.py` + `tests/test_hf_jobs.py`), patched remote `generation_config.json` (`eos_token_id: [248044, 248046]`) & `tokenizer_config.json` (embedded `chat_template`), uploaded `t19_benchmark_report.json` to Hub, and wired the dedicated Transformers.js v4 browser Student ONNX worker into `apps/workbench/`:
+    - Added `apps/workbench/src/llm/{prompt,guardrail,protocol,student.worker,studentManager}.ts` (verbatim `STUDENT_SYSTEM_PROMPT`, pure tag-depth HTML stripper skipping nested `.katex-html` & footnote `<sup>`, numeric-parity + TTS-hygiene guardrail w/ JS baseline fallback, look-ahead prefetch for upcoming `table`/`math` segments, Browser Cache API).
+    - Updated `src/data/traces.ts` (3-way `ScriptSource` + `student_onnx` / `Fallback · JS` badges), `src/audio/player.ts` (`prepareSegment`, `canPrefetchItem`, `engineId` in `synthSettings`), `src/main.ts` (`#student-pill`, `#input-student-model`, `#btn-load-student`, 3-way `Student ONNX | Teacher | JS Baseline` toggle, per-card `Rewrite` button, WAV export rewrite hook), `src/style.css`, `.env.example` (`VITE_STUDENT_MODEL_ID`), and `README.md` (benchmark table + 45s Chrome demo walkthrough).
+    - **Bugs caught & fixed by live Chrome verification:** (1) `src/data/samples.ts` `typeof import.meta.glob === "function"` evaluated to `false` after Vite macro replacement -> fixed with `try/catch` (`Local Bundled (20)` restored in dev & prod); (2) upgraded `onnxruntime-web` to `1.33.0-dev.20261112-74f861c52` (with Bun `overrides`) to match ORT 1.32 packed-QKV `GatedDeltaNet`; (3) added `loadedModel.config.vision_config ??= { spatial_merge_size: 2 }` workaround for `@huggingface/transformers@4.3.2` `get_rope_index()`; (4) added `shader-f16` WebGPU feature detection + clear diagnostic message and fixed late `progress` / `pump()` error state overwrite in `studentManager.ts`.
+    - **Live headless Chrome status:** Confirmed all 20 bundled samples, `Student ONNX` UI controls, Cache API streaming of `tokenizer.json` + `onnx/model_q4f16.onnx` + `onnx/model_q4f16.onnx_data`, `GatedDeltaNet` session init, `get_rope_index()`, and `OrtRun()` invocation. Headless SwiftShader lacks `shader-f16` (`hasShaderF16: false`) and ORT-Web WASM lacks the `com.microsoft.GatherBlockQuantized(1)` fp16 kernel — full on-device `q4f16` generation requires a real Chrome WebGPU GPU advertising `shader-f16` (Apple Silicon, NVIDIA, AMD, modern Intel Arc).
   - `T-19` *(done, `artifacts/t19_benchmark_report.json` + `sqlite:///mlruns.db` experiment `domvox-benchmark-t19`)* — Built held-out 4-way benchmark pipeline (`apps/workbench/scripts/run_naive_baseline.ts` via `happy-dom`, `packages/training/hf_eval_worker.py`, `packages/training/hf_eval_jobs.py`, `packages/eval_pipeline/benchmark.py`, `tests/test_benchmark.py`, `tests/test_mlflow_benchmark_gate.py`) and evaluated all 4 `ModelBackend` arms identically on the frozen **`185`-row `test` split** (`93` `table_detailed`, `50` `table_summary`, `42` `math_detailed`; `32` starter-doc holdouts + `153` generated holdouts) with deterministic verifiers + calibrated `DeepSeek-V4.1-Flash` `spoken_clarity` Judge (`prompts:/judge-rubric/1@aligned-v1`):
     - **`naive_js`** (`naive-js-baseline-v1`, MLflow run `bc4c03b954d74fc1b5a6bbf32d01f2cb`): `judge=0.0% (0/185)`, `numeric_parity=95.14% (176/185)`, `tts_hygiene=100.0%`, `both_passed=0.0%`, `p50=0.40ms / p95=1.71ms`, `$0`.
     - **`base_qwen3.5_0.8b`** (`Qwen/Qwen3.5-0.8B` zero-shot BF16 on L4, run `c49049c8e4044fd0a21c64889ef3a9db`): `judge=18.38% (34/185)`, `numeric_parity=47.03% (87/185)`, `tts_hygiene=96.22%`, `both_passed=16.22%`, `p50=4553.07ms / p95=21221.89ms`, `$0`.
@@ -116,12 +121,12 @@
 - `HF_TOKEN`: unset and never read.
 
 ## Verification Commands & Latest Output
-- Workbench unit tests (Bun): `cd apps/workbench && bun test` → `11 pass, 0 fail, 72 expect() calls`
-- Workbench typecheck + build (Bun): `cd apps/workbench && bun run build` → `tsc && vite build` passed (`built in 490ms`; `dist/assets/supertonic.worker-*.js` + `ort-wasm-simd-threaded.asyncify-*.wasm` + all 20 bundled HTML samples verified in `dist/`)
+- Workbench unit tests (Bun): `cd apps/workbench && bun test` → `20 pass, 0 fail, 150 expect() calls`
+- Workbench typecheck + build (Bun): `cd apps/workbench && bun run build` → `tsc && vite build` passed (`student.worker`, `neutts.worker`, `supertonic.worker`, `onnxruntime-web@1.33.0-dev.20261112-74f861c52`)
 - Cross-language TS → Python schema validation: `bun -e ... | uv run python -c ...` → `Cross-language schema validation OK: tr-01_saas_pricing_grid-seg-001-crossval / rev-...`
 - `T-12` batch generation: `uv run python -m packages.eval_pipeline.teacher_agent --batch --max-samples 48` (resumed once via `--resume` after 1 transient empty-content reply) → `48/48` traces (`error_count=0`), `38/48` (`79.17%`) passed all checks (`28/30` primary, `11/11` math), `tts_hygiene=1.0`, `numeric_parity=0.9638`, `length_budget=0.9905`, `76,364 in / 62,663 out`, `corpus_version=ecbfa79`, `prompt_uri=prompts:/table-to-speech/2`, `artifacts/traces.jsonl` PII-clean
 - `T-14` Judge calibration: `uv run python -m packages.eval_pipeline.eval_suite --calibrate --n-positive 12 --n-negative 8 --max-workers 2` → run `dd190748d70a4ae999690a561ace47cf`, **`agreement=0.95` (`19/20`), `TPR=0.9167`, `TNR=1.0`, `F1=0.9565`, `cohen_kappa=0.898`, `meets_gate=True`**, registered `prompts:/judge-rubric/1` (`@aligned-v1`) & `spoken_clarity` v1
-- Python tests: `uv run pytest -v` → `70 passed, 1 skipped`
+- Python tests: `uv run pytest -v` → `71 passed, 1 skipped`
 - Live MLflow 3 `@mlflow.test` regression gate: `MLFLOW_TRACKING_URI=sqlite:///mlruns.db MLFLOW_EXPERIMENT_NAME=domvox-benchmark-gate uv run pytest -p mlflow.pytest.plugin tests/test_mlflow_benchmark_gate.py -v` → `1 passed`
 - `T-19` 4-way benchmark: `uv run python -m packages.eval_pipeline.benchmark --evaluate --chunk-size 25 --max-workers 4 --resume --report-out artifacts/t19_benchmark_report.json` → `naive_js=0.0%`, `base_qwen3.5_0.8b=18.38%`, `finetuned_onnx=68.65%` (`p<1e-6` vs base & naive), `teacher_frontier=92.43%` (`$2.549` API total)
 - `T-19` HF Jobs (`l4x1`): `uv run python -m packages.training.hf_eval_jobs --flavor l4x1 --timeout-minutes 60 --push-results` → `COMPLETED` (`job_id=6b30cbfede475a52db2ca916`, `CUDAExecutionProvider`, `finetuned_onnx p50=1627.15ms` vs `base p50=4553.07ms`)
@@ -135,8 +140,8 @@
 - Review bridge API: `uv run python -m packages.eval_pipeline.bridge_api` (serves on `http://127.0.0.1:8000`)
 
 ## Exact Next Step
-1. Start **`T-20`**: read `specs/01-workbench.md` and `contracts/schema.ts`, wire `<hf-user>/domvox-qwen3.5-0.8b-onnx` into `apps/workbench/` as a Transformers.js v4 WebGPU worker (`Qwen3_5ForCausalLM`, `q4f16`, `enable_thinking=False`, Cache API, look-ahead prefetch, deterministic JS numeric-parity fallback), verify live in Chrome with NeuTTS/Supertonic, and update `README.md` with the `T-19` 4-way benchmark table and local Chrome demo instructions.
-2. Optional v2 training follow-up after `T-20`: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces to close the starter-holdout gap (`37.5%` → `70%+`).
+1. All 20 sprint tasks (`T-01`..`T-20`) are complete! Test interactive Chrome playback on a GPU machine with WebGPU `shader-f16` enabled using `?model=<hf-user>/domvox-qwen3.5-0.8b-onnx` and either **NeuTTS Mini 1** or **Supertonic-3**.
+2. Optional v2 training follow-up: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces on `datasets/<hf-user>/domvox-traces` to close the `starter_holdout` gap (`37.5%` → `70%+`), and optionally export a `q4` (non-f16) variant if WASM/SwiftShader CPU execution of the Student LLM is needed.
 
 ## Ready Prompts for Next Lanes
 

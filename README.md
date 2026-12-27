@@ -1,27 +1,83 @@
 # domvox
 
-100% browser-runnable layout-aware Read-Aloud workbench (HTML tables & KaTeX math -> natural spoken prose -> Supertonic ONNX TTS), backed by local SQLite MLflow 3 evals, human-audio labeling, and Modal LoRA -> 4-bit ONNX training.
+100% browser-runnable layout-aware Read-Aloud workbench that converts messy HTML tables and KaTeX/MathML formulas inside longer articles into fluent eyes-free spoken prose via a fine-tuned 4-bit **`Qwen/Qwen3.5-0.8B`** ONNX model (`q4f16`, WebGPU with WASM fallback) and speaks it locally via **NeuTTS Mini 1** (default, 24 kHz WASM) or **Supertone/supertonic-3** (44.1 kHz ONNX) — backed by local SQLite **MLflow 3** evals, human-audio labeling, and credential-isolated HF Jobs / Modal training.
 
-See [AGENTS.md](AGENTS.md) for shared agent rules and [HANDOFF.md](HANDOFF.md) for live task state.
+See [AGENTS.md](AGENTS.md) for shared agent rules, [docs/model_card.md](docs/model_card.md) for the full Hugging Face Model Card, and [HANDOFF.md](HANDOFF.md) for live project status.
 
-## Handoff Prompts
+## Architecture
 
-Copy-paste these when switching between `agy` (Antigravity) and Cursor or hitting a quota wall.
+1. **Deterministic DOM Walker (`apps/workbench/src/dom/walker.ts`):** Parses same-origin sandboxed `srcdoc` HTML, tags blocks (`heading`, `prose`, `table`, `math`, `code`, `list`, `caption`), skips `.katex-html` duplicates & footnote superscripts, resolves `colspan`/`rowspan`, and captures `surrounding_context`.
+2. **In-Browser Student ONNX Worker (`apps/workbench/src/llm/`):** Runs `<hf-user>/domvox-qwen3.5-0.8b-onnx` (`q4f16`, `512.43 MB`, `enable_thinking: false`) via `@huggingface/transformers@^4.3.2` + `onnxruntime-web@1.33.0-dev.20261112-74f861c52` with Browser Cache API, structured-block look-ahead prefetch while prose plays, and a deterministic JS numeric-parity & TTS-hygiene guardrail that falls back to the JS baseline on any mismatch. Requires a WebGPU GPU with `shader-f16` for `q4f16` `GatherBlockQuantized` (software SwiftShader and WASM builds lack that fp16 kernel).
+3. **Dual Local Neural TTS Workers (`apps/workbench/src/tts/`):** Default `brevitech/neutts-mini-1-web` (`~85 MB` WASM, 20 voices, 24 kHz) plus selectable `Supertone/supertonic-3` (`~398 MB` ONNX, 31 languages + `na`, 44.1 kHz), 2-segment look-ahead queue, kind-aware structural pauses, and 16-bit PCM `.wav` merging.
+4. **Eval, Lineage & Training Pipeline (`packages/eval_pipeline/`, `packages/training/`):** Local SQLite MLflow 3 (`sqlite:///mlruns.db`), FastAPI review bridge (`localhost:8000`), deterministic Python verifiers, multi-teacher generator, calibrated cross-family `spoken_clarity` Judge (`prompts:/judge-rubric/1@aligned-v1`), HF Jobs / Modal LoRA SFT + 4-bit ONNX export, and `@mlflow.test` regression gate.
 
-### Closing prompt (before quota hits)
+## Published Hugging Face Hub Artifacts
 
-```text
-Stop new edits. Run the verification commands for the current task (including the credential isolation check in HANDOFF.md), update HANDOFF.md with exact completed files, remaining edge cases, and the exact next step, and prepare a clean git commit ([T-XX] ...) after confirming .env is not staged.
+- **Dataset:** `datasets/<hf-user>/domvox-traces` (`train=1,220`, `val=152`, `test=185` frozen holdout incl. `19/20` starter HTML docs, `rejected_traces=384`, zero doc leakage)
+- **Model:** `<hf-user>/domvox-qwen3.5-0.8b-onnx` (`main`: `512.43 MB` `q4f16` Transformers.js v4 ONNX bundle + embedded `chat_template` + `eos_token_id: [248044, 248046]` + `t19_benchmark_report.json`; `lora-adapter`: archived PEFT weights)
+
+## Held-Out 4-Way Benchmark (`T-19`, `n = 185` Frozen Test Rows)
+
+Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygiene`, `length_budget`) and the calibrated cross-family MLflow 3 `spoken_clarity` Judge (`openai:/deepseek-ai/DeepSeek-V4.1-Flash`, `prompts:/judge-rubric/1@aligned-v1`). `finetuned_onnx` ran the **actual exported 4-bit `q4f16` ONNX graph** on NVIDIA L4 (`CUDAExecutionProvider`, `ort_fallback_reason=null`). Full JSON: [artifacts/t19_benchmark_report.json](artifacts/t19_benchmark_report.json).
+
+| Backend | Artifact | `spoken_clarity` Judge | `numeric_parity` | `tts_hygiene` | Both Passed | p50 / p95 Latency | Gen Cost |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`naive_js`** | `naive-js-baseline-v1` | 0.00% (`0/185`) | 95.14% | 100.00% | 0.00% | `0.40 / 1.71 ms` | `$0.00` |
+| **`base_qwen3.5_0.8b`** | `Qwen/Qwen3.5-0.8B` (BF16 on L4) | 18.38% (`34/185`) | 47.03% | 96.22% | 16.22% | `4,553 / 21,222 ms` | `$0.00` |
+| **`finetuned_onnx`** | `<hf-user>/domvox-qwen3.5-0.8b-onnx@q4f16` | **68.65%** (`127/185`) | **89.73%** | **100.00%** | **65.95%** | **`1,627 / 4,767 ms`** | **`$0.00`** |
+| **`teacher_frontier`** | `zai-org/GLM-5.4` | 92.43% (`171/185`) | 99.46% | 100.00% | 91.89% | `3,102 / 9,752 ms` | `$1.098` |
+
+- **Exact paired McNemar (`finetuned_onnx` vs. `base_qwen3.5_0.8b`):** Judge **`+50.27 pts`** (`99` vs `6`, `p < 1e-6`), numeric parity **`+42.70 pts`** (`p < 1e-6`), TTS hygiene **`+3.78 pts`** (`p = 0.0156`).
+- **Exact paired McNemar (`finetuned_onnx` vs. `naive_js`):** Judge **`+68.65 pts`** (`127` vs `0`, `p < 1e-6`), numeric parity `-5.41 pts` (`p = 0.0872`, not significant).
+- **By slice (`finetuned_onnx` Judge / NP):** `table_detailed` `79.6% / 86.0%`, `math_detailed` `64.3% / 97.6%`, `table_summary` `52.0% / 90.0%`.
+- **By holdout cohort (`finetuned_onnx` Judge / NP):** `generated_holdout` (`153`) `75.2% / 94.1%`, unseen hand-crafted `starter_holdout` (`32`) `37.5% / 68.8%` (vs. base `12.5%`).
+
+## Quickstart (Zero Docker)
+
+```bash
+# 1. Start the local workbench (all 20 sample HTML pages are bundled)
+cd apps/workbench
+bun install
+bun run dev
+# Open http://127.0.0.1:5173 in Chrome (requires WebGPU with shader-f16 for q4f16 Student ONNX)
+
+# 2. Optional: start the local FastAPI review bridge & MLflow 3 UI (separate terminals)
+uv run python -m packages.eval_pipeline.bridge_api
+uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlruns.db
 ```
 
-### Opening prompt (Cursor or fresh `agy` thread)
+Set `VITE_STUDENT_MODEL_ID=<hf-user>/domvox-qwen3.5-0.8b-onnx` (or paste it into the **Student** input in the top bar / pass `?model=<hf-user>/domvox-qwen3.5-0.8b-onnx`).
 
-```text
-Read AGENTS.md, HANDOFF.md, git status, and git log -n 5 --oneline. Continue directly from the Exact Next Step in HANDOFF.md without redoing completed tasks. Route all Teacher, Judge, and Hub calls through packages/eval_pipeline/clients.py, and never use HF_HUB_TOKEN for inference.
+## 45-Second Chrome Demo Walkthrough
+
+1. **0–10s (Load HTML):** Open `http://127.0.0.1:5173` and select `01_saas_pricing_grid.html` (or click **Paste HTML** to paste any pricing table or KaTeX equation).
+2. **10–25s (Enable Student ONNX):** Enter your Hub repo ID in **Student** (or open with `?model=...`), click **Load Student**, and switch the script toggle to **Student ONNX**. Click **Rewrite** on a table/math card to see fluent spoken prose replace the cell-by-cell baseline, guarded by the deterministic JS numeric-parity check (`ONNX · Xs` or `Fallback · JS`).
+3. **25–38s (Play & Prefetch):** Click **Play**. Earlier paragraphs play via **NeuTTS Mini 1** (or switch to **Supertonic-3** in the top bar) while upcoming tables/formulas rewrite and synthesize in the background via the 2-segment look-ahead queues.
+4. **38–45s (Export & Review):** Click **Export Full Audio (.wav)** for a single merged 16-bit PCM WAV with structural pauses, or rate `script_listenability` vs. `voice_delivery` and click **Export Traces (.jsonl)**.
+
+## Verification, Eval & Training Commands
+
+```bash
+# Workbench unit tests & production build
+cd apps/workbench && bun test && bun run build
+
+# Python unit tests & live MLflow 3 @mlflow.test regression gate
+uv run pytest -v
+MLFLOW_TRACKING_URI=sqlite:///mlruns.db MLFLOW_EXPERIMENT_NAME=domvox-benchmark-gate \
+  uv run pytest -p mlflow.pytest.plugin tests/test_mlflow_benchmark_gate.py -v
+
+# Regenerate & publish model card (HF_HUB_TOKEN only)
+uv run python -m packages.training.update_model_card --push-to-hub
+
+# Re-run training on HF Jobs or Modal
+uv run python -m packages.training.hf_jobs --dry-run
+uv run modal run packages/training/modal_train.py --dry-run
 ```
 
-### First build prompt (starting `T-02` / `T-03`)
+## Credential Isolation
 
-```text
-Read AGENTS.md, HANDOFF.md, and git status. First create the initial [T-01] commit (verifying .env is ignored). Then complete T-02 (contracts/schema.py + contracts/schema.ts with all 6 lineage fields, plus uv add --dev pytest and cd apps/workbench && npm install) and T-03 (20 starter messy .html files in corpus/samples/), verify both compile/parse cleanly, update HANDOFF.md, and stop for my review before starting T-04/T-07/T-10.
-```
+All Teacher, Judge, and Hub operations route through [packages/eval_pipeline/clients.py](packages/eval_pipeline/clients.py):
+- `HF_HUB_TOKEN`: strictly for HF Hub datasets, models, and Jobs (never inference).
+- `TEACHER_API_KEY` + `TEACHER_BASE_URL` + `TEACHER_MODEL` (or `TEACHER_MODELS`): Teacher Agent calls only.
+- `JUDGE_MODEL` + `OPENAI_API_KEY` / `JUDGE_API_KEY`: cross-family MLflow 3 Judge only.
+- `HF_TOKEN`: never read.

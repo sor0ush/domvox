@@ -165,3 +165,45 @@ def test_hf_jobs_validation_log_parsing_and_isolation(
     assert summary["pushed_to_hub"] is True
     assert "synthhandle99" not in result_path.read_text(encoding="utf-8")
     assert_file_is_pii_safe(result_path)
+
+
+def test_update_model_card_render_and_patch_configs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from packages.training.update_model_card import (
+        STOP_TOKEN_IDS,
+        patch_transformers_js_configs,
+        render_model_card,
+        update_and_publish_model_card,
+    )
+
+    monkeypatch.delenv("LOGNAME", raising=False)
+    gen_cfg, tok_cfg = patch_transformers_js_configs(
+        {"eos_token_id": 248044, "use_cache": True},
+        {"eos_token": "<|im_end|>"},
+        "{{ messages }}",
+    )
+    assert gen_cfg["eos_token_id"] == STOP_TOKEN_IDS
+    assert tok_cfg["chat_template"] == "{{ messages }}"
+
+    train_path = Path("artifacts/t17_hf_job_result.json")
+    bench_path = Path("artifacts/t19_benchmark_report.json")
+    md = render_model_card(
+        json.loads(train_path.read_text(encoding="utf-8")),
+        json.loads(bench_path.read_text(encoding="utf-8")),
+    )
+    assert "68.65%" in md
+    assert "enable_thinking: false" in md
+    assert "eos_token_id: [248044, 248046]" in md
+    assert "<hf-user>/domvox-qwen3.5-0.8b-onnx" in md
+
+    out_path = tmp_path / "model_card.md"
+    res = update_and_publish_model_card(
+        train_result_path=train_path,
+        benchmark_report_path=bench_path,
+        output_path=out_path,
+        push_to_hub=False,
+    )
+    assert res["pushed_to_hub"] is False
+    assert out_path.is_file()
+    assert_file_is_pii_safe(out_path)

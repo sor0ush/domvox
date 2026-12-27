@@ -41,6 +41,18 @@ import {
   walkAndTagIframeDocument,
 } from "./dom/walker.ts";
 import {
+  STUDENT_MODEL_STORAGE_KEY,
+  STUDENT_PROMPT_URI,
+  buildSafeStudentArtifactId,
+  isStructuredRewriteKind,
+} from "./llm/prompt.ts";
+import {
+  StudentOnnxManager,
+  type CachedRewriteEntry,
+  type SegmentRewriteStatus,
+  type StudentLoadState,
+} from "./llm/studentManager.ts";
+import {
   DEFAULT_TTS_ENGINE_ID,
   NEUTTS_ENGINE_ID,
   NEUTTS_LANGUAGES,
@@ -102,18 +114,49 @@ function truncate(text: string, maxLen: number): string {
   return `${text.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
+function resolveInitialStudentModelId(): string {
+  try {
+    const param = new URLSearchParams(window.location.search).get("model")?.trim();
+    if (param) {
+      window.localStorage.setItem(STUDENT_MODEL_STORAGE_KEY, param);
+      return param;
+    }
+  } catch {
+    // Ignore invalid URL contexts.
+  }
+  try {
+    const saved = window.localStorage.getItem(STUDENT_MODEL_STORAGE_KEY)?.trim();
+    if (saved) return saved;
+  } catch {
+    // Ignore restricted storage.
+  }
+  const envVal = (import.meta.env.VITE_STUDENT_MODEL_ID as string | undefined)?.trim();
+  return envVal ?? "";
+}
+
+function saveStudentModelId(modelId: string): void {
+  try {
+    if (modelId.trim()) window.localStorage.setItem(STUDENT_MODEL_STORAGE_KEY, modelId.trim());
+    else window.localStorage.removeItem(STUDENT_MODEL_STORAGE_KEY);
+  } catch {
+    // Ignore restricted storage.
+  }
+}
+
 // ---------- State ----------
 let samples: SampleDocument[] = [];
 let currentSample: SampleDocument | null = null;
 let bridgeOnline = false;
 let readingMode: ReadingMode = "detailed";
-let scriptSource: ScriptSource = "teacher";
+let initialStudentModelId = resolveInitialStudentModelId();
+let scriptSource: ScriptSource = initialStudentModelId ? "student" : "teacher";
 let bridgeTracesForDoc: AgentTrace[] = [];
 let renderSeq = 0;
 let runNonce = makeRunNonce();
 let exportingWav = false;
 
 let segments: SegmentBlock[] = [];
+let baselineSpokenBySegId = new Map<string, string>();
 let spokenTextBySegId = new Map<string, string>();
 let editedSegIds = new Set<string>();
 let tracesBySegId = new Map<string, AgentTrace>();
@@ -154,6 +197,12 @@ app.innerHTML = `
         <h1 class="brand-title">domvox</h1>
         <span class="brand-sub">Read-Aloud Workbench</span>
         <span id="bridge-pill" class="status-pill warn">Loading samples…</span>
+        <span id="student-pill" class="status-pill">Student ONNX Unset</span>
+        <span class="control-field" title="Hugging Face repo ID for the quantized q4f16 student model">
+          <label for="input-student-model">Student</label>
+          <input id="input-student-model" class="student-model-input" type="text" placeholder="&lt;hf-user&gt;/domvox-qwen3.5-0.8b-onnx" aria-label="Student ONNX Hub repo ID" />
+        </span>
+        <button id="btn-load-student" type="button" class="btn btn-sm">Load Student</button>
         <span id="engine-pill" class="status-pill">NeuTTS Mini 1 Idle</span>
         <button id="btn-preload" type="button" class="btn btn-sm">Preload TTS</button>
       </div>
@@ -202,7 +251,8 @@ app.innerHTML = `
           <button id="mode-detailed" type="button" class="active">Detailed</button>
           <button id="mode-summary" type="button">Summary</button>
         </div>
-        <div class="segmented-toggle" role="group" aria-label="Script source" title="Use Teacher Agent scripts when available, or compare against Naive JS baseline">
+        <div class="segmented-toggle" role="group" aria-label="Script source" title="Use Student ONNX in-browser rewriter, Teacher Agent scripts, or Naive JS baseline">
+          <button id="src-student" type="button">Student ONNX</button>
           <button id="src-teacher" type="button" class="active">Teacher</button>
           <button id="src-baseline" type="button">JS Baseline</button>
         </div>
@@ -258,6 +308,9 @@ app.innerHTML = `
 
 // ---------- Element refs ----------
 const bridgePill = document.querySelector<HTMLSpanElement>("#bridge-pill")!;
+const studentPill = document.querySelector<HTMLSpanElement>("#student-pill")!;
+const inputStudentModel = document.querySelector<HTMLInputElement>("#input-student-model")!;
+const btnLoadStudent = document.querySelector<HTMLButtonElement>("#btn-load-student")!;
 const enginePill = document.querySelector<HTMLSpanElement>("#engine-pill")!;
 const cachePill = document.querySelector<HTMLSpanElement>("#cache-pill")!;
 const reviewSummaryPill = document.querySelector<HTMLSpanElement>("#review-summary-pill")!;
@@ -281,6 +334,7 @@ const valSpeed = document.querySelector<HTMLSpanElement>("#val-speed")!;
 const numPause = document.querySelector<HTMLInputElement>("#num-pause")!;
 const modeDetailedBtn = document.querySelector<HTMLButtonElement>("#mode-detailed")!;
 const modeSummaryBtn = document.querySelector<HTMLButtonElement>("#mode-summary")!;
+const srcStudentBtn = document.querySelector<HTMLButtonElement>("#src-student")!;
 const srcTeacherBtn = document.querySelector<HTMLButtonElement>("#src-teacher")!;
 const srcBaselineBtn = document.querySelector<HTMLButtonElement>("#src-baseline")!;
 const toastBar = document.querySelector<HTMLDivElement>("#toast-bar")!;
@@ -367,6 +421,11 @@ valSteps.textContent = String(ttsSettings.steps);
 rngSpeed.value = ttsSettings.speed.toFixed(2);
 valSpeed.textContent = ttsSettings.speed.toFixed(2);
 numPause.value = String(ttsSettings.pauseMs);
+inputStudentModel.value = initialStudentModelId;
+const initSrc = scriptSource as ScriptSource;
+srcStudentBtn.classList.toggle("active", initSrc === "student");
+srcTeacherBtn.classList.toggle("active", initSrc === "teacher");
+srcBaselineBtn.classList.toggle("active", initSrc === "baseline");
 
 // ---------- Notifications ----------
 function showToast(message: string, isError = false): void {
@@ -379,7 +438,35 @@ function hideToast(): void {
   toastBar.classList.remove("visible");
 }
 
-// ---------- TTS & Playback ----------
+// ---------- Student ONNX, TTS & Playback ----------
+const studentManager = new StudentOnnxManager({
+  onModelState: (state: StudentLoadState, detail: string) => {
+    studentPill.textContent = detail;
+    studentPill.className = "status-pill";
+    if (state === "ready") studentPill.classList.add("student");
+    else if (state === "loading") studentPill.classList.add("accent");
+    else if (state === "error") studentPill.classList.add("bad");
+    btnLoadStudent.disabled = state === "loading";
+  },
+  onSegmentStatus: (
+    segmentId: string,
+    status: SegmentRewriteStatus,
+    entry?: CachedRewriteEntry,
+    error?: string,
+  ) => {
+    updateCardRewriteBadge(segmentId, status, entry, error);
+    if ((status === "ready" || status === "fallback") && entry) {
+      const seg = segments.find((s) => s.segment_id === segmentId);
+      if (seg && scriptSource === "student") {
+        applyStudentRewriteToSegment(seg, entry);
+      }
+    }
+  },
+});
+if (initialStudentModelId) {
+  studentManager.setModelId(initialStudentModelId);
+}
+
 const ttsManager = new TtsManager({
   onEngineState: (state: EngineLoadState, detail: string) => {
     enginePill.textContent = detail;
@@ -408,6 +495,37 @@ const player = new PlaybackQueueController(ttsManager, {
       kind: seg.kind,
     })),
   getSettings: () => ({ ...ttsSettings }),
+  canPrefetchItem: (_index: number, segmentId: string) => {
+    if (scriptSource !== "student" || !studentManager.getModelId()) return true;
+    const seg = segments.find((s) => s.segment_id === segmentId);
+    if (!seg || !isStructuredRewriteKind(seg.kind) || editedSegIds.has(segmentId)) return true;
+    return studentManager.getCachedEntry(segmentId, readingMode, seg.raw_html) !== null;
+  },
+  prepareSegment: async (_index: number, segmentId: string) => {
+    if (scriptSource !== "student" || !studentManager.getModelId()) return null;
+    const seg = segments.find((s) => s.segment_id === segmentId);
+    if (!seg || !isStructuredRewriteKind(seg.kind) || editedSegIds.has(segmentId)) return null;
+    const cached = studentManager.getCachedEntry(segmentId, readingMode, seg.raw_html);
+    if (cached) {
+      applyStudentRewriteToSegment(seg, cached);
+      return cached.spokenText;
+    }
+    const baseline = baselineSpokenBySegId.get(segmentId) ?? seg.plain_text;
+    try {
+      const entry = await studentManager.rewriteSegment(seg, readingMode, baseline, "high");
+      applyStudentRewriteToSegment(seg, entry);
+      if (entry.usedFallback) {
+        showToast(
+          `Guardrail fallback on ${segmentId}: ${entry.guardrail.reason}. Using JS baseline.`,
+        );
+      }
+      return entry.spokenText;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Student rewrite failed on ${segmentId} (${msg}); using JS baseline.`, true);
+      return baseline;
+    }
+  },
   onStateChange: (state: PlaybackState, activeIdx: number, errorMessage?: string) => {
     updateTransportUi(state, activeIdx);
     if (errorMessage) {
@@ -418,6 +536,9 @@ const player = new PlaybackQueueController(ttsManager, {
     activeSegmentIndex = index;
     updateActiveHighlight(segmentId);
     updateTransportUi(player.getState(), index);
+    if (scriptSource === "student" && index >= 0 && studentManager.getModelId()) {
+      studentManager.prefetchAhead(index, segments, readingMode, baselineSpokenBySegId);
+    }
   },
 });
 
@@ -524,6 +645,111 @@ function updateCardAudioBadge(
       badge.textContent = "Idle";
       break;
   }
+}
+
+function updateCardRewriteBadge(
+  segmentId: string,
+  status: SegmentRewriteStatus,
+  entry?: CachedRewriteEntry,
+  error?: string,
+): void {
+  const card = cardElements.get(segmentId);
+  if (!card) return;
+  const badge = card.querySelector<HTMLSpanElement>("[data-rewrite-badge]");
+  if (!badge) return;
+
+  badge.className = "status-pill";
+  badge.title = error ?? entry?.guardrail.reason ?? "";
+  switch (status) {
+    case "queued":
+      badge.textContent = "Queued LLM";
+      badge.classList.add("accent");
+      break;
+    case "rewriting":
+      badge.textContent = "Rewriting…";
+      badge.classList.add("accent");
+      break;
+    case "ready": {
+      const secs = entry ? (entry.latencyMs / 1000).toFixed(1) : "0.0";
+      badge.textContent = `ONNX · ${secs}s`;
+      badge.classList.add("student");
+      break;
+    }
+    case "fallback":
+      badge.textContent = "Fallback · JS";
+      badge.classList.add("warn");
+      break;
+    case "error":
+      badge.textContent = "LLM Error";
+      badge.classList.add("bad");
+      break;
+    default:
+      badge.textContent = "";
+      badge.style.display = "none";
+      return;
+  }
+  badge.style.display = "inline-flex";
+}
+
+function applyStudentRewriteToSegment(seg: SegmentBlock, entry: CachedRewriteEntry): void {
+  if (editedSegIds.has(seg.segment_id)) return;
+  const prevText = spokenTextBySegId.get(seg.segment_id);
+  spokenTextBySegId.set(seg.segment_id, entry.spokenText);
+
+  const trace: AgentTrace = {
+    segment: seg,
+    spoken_text: entry.spokenText,
+    reading_mode: readingMode,
+    lineage: {
+      corpus_version: currentSample?.corpus_version ?? "local",
+      parser_version: "dom-walker-v1",
+      prompt_uri: STUDENT_PROMPT_URI,
+      trace_id: `tr-${seg.doc_id}-${seg.segment_id}-${runNonce}-onnx`,
+      label_source: entry.usedFallback ? "baseline_naive" : "student_onnx",
+      model_artifact_id: buildSafeStudentArtifactId(studentManager.getModelId()),
+      provider_base_url: null,
+    },
+    deterministic_checks: {
+      all_passed: entry.guardrail.passed,
+      numeric_parity: entry.guardrail.numericParityScore,
+      tts_hygiene: entry.guardrail.hygienePassed ? 1.0 : 0.0,
+      length_budget: 1.0,
+      checks: [
+        {
+          name: "js_guardrail",
+          passed: entry.guardrail.passed,
+          score: entry.guardrail.numericParityScore,
+          details: entry.guardrail.reason,
+        },
+      ],
+    },
+    judge_review: null,
+    human_review: storedReviews[getReviewKey(seg.doc_id, seg.segment_id)]?.review ?? null,
+    latency_ms: entry.latencyMs,
+    input_tokens: entry.inputTokens,
+    output_tokens: entry.outputTokens,
+    estimated_cost_usd: 0,
+    created_at_iso: new Date().toISOString(),
+  };
+  tracesBySegId.set(seg.segment_id, trace);
+
+  const card = cardElements.get(seg.segment_id);
+  if (card) {
+    const textEl = card.querySelector<HTMLParagraphElement>("[data-spoken-text]");
+    if (textEl) textEl.textContent = entry.spokenText;
+    const srcPill = card.querySelector<HTMLSpanElement>("[data-source-badge]");
+    if (srcPill) {
+      const badge = formatTraceSourceBadge(trace, { usedFallback: entry.usedFallback });
+      srcPill.textContent = badge.label;
+      srcPill.className = `status-pill ${badge.isStudent ? "student" : badge.isTeacher ? "ok" : entry.usedFallback ? "warn" : ""}`;
+      srcPill.title = trace.lineage.prompt_uri;
+    }
+  }
+  if (prevText !== entry.spokenText) {
+    ttsManager.invalidateSegment(seg.segment_id);
+    updateCachePill();
+  }
+  updateDocSummary();
 }
 
 // ---------- Card Rendering ----------
@@ -699,8 +925,23 @@ function buildSegmentCard(seg: SegmentBlock, index: number): HTMLElement {
   const rowPillHtml =
     seg.row_count !== null ? `<span class="row-pill">${seg.row_count} rows</span>` : "";
   const trace = tracesBySegId.get(seg.segment_id);
-  const sourceBadge = formatTraceSourceBadge(trace);
-  const sourcePillHtml = `<span class="status-pill ${sourceBadge.isTeacher ? "ok" : ""}" title="${escapeHtml(trace?.lineage.prompt_uri ?? "")}">${escapeHtml(sourceBadge.label)}</span>`;
+  const cachedRewrite = isStructuredRewriteKind(seg.kind)
+    ? studentManager.getCachedEntry(seg.segment_id, readingMode, seg.raw_html)
+    : null;
+  const sourceBadge = formatTraceSourceBadge(trace, {
+    usedFallback: Boolean(scriptSource === "student" && cachedRewrite?.usedFallback),
+  });
+  const sourceClass = sourceBadge.isStudent
+    ? "student"
+    : sourceBadge.isTeacher
+      ? "ok"
+      : cachedRewrite?.usedFallback
+        ? "warn"
+        : "";
+  const sourcePillHtml = `<span data-source-badge class="status-pill ${sourceClass}" title="${escapeHtml(trace?.lineage.prompt_uri ?? "")}">${escapeHtml(sourceBadge.label)}</span>`;
+  const rewriteControlsHtml = isStructuredRewriteKind(seg.kind)
+    ? `<span data-rewrite-badge class="status-pill" style="display:none;"></span><button data-btn-rewrite type="button" class="btn btn-sm" title="Rewrite with in-browser Student ONNX model">Rewrite</button>`
+    : "";
 
   card.innerHTML = `
     <div class="card-header">
@@ -711,6 +952,7 @@ function buildSegmentCard(seg: SegmentBlock, index: number): HTMLElement {
         ${sourcePillHtml}
       </div>
       <div class="card-meta-right">
+        ${rewriteControlsHtml}
         <span data-audio-badge class="status-pill">Idle</span>
         <button data-btn-play-seg type="button" class="btn btn-sm">Play</button>
       </div>
@@ -868,6 +1110,42 @@ function buildSegmentCard(seg: SegmentBlock, index: number): HTMLElement {
     player.selectSegment(index, true);
   });
 
+  // Per-card Student ONNX rewrite button (tables & math only)
+  const rewriteBtn = card.querySelector<HTMLButtonElement>("[data-btn-rewrite]");
+  if (rewriteBtn) {
+    rewriteBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const modelId = inputStudentModel.value.trim();
+      if (!modelId) {
+        showToast("Enter a Hugging Face Student ONNX repo ID in the top bar first.", true);
+        inputStudentModel.focus();
+        return;
+      }
+      studentManager.setModelId(modelId);
+      saveStudentModelId(modelId);
+      editedSegIds.delete(seg.segment_id);
+      const baseline = baselineSpokenBySegId.get(seg.segment_id) ?? seg.plain_text;
+      void studentManager
+        .rewriteSegment(seg, readingMode, baseline, "high")
+        .then((entry) => {
+          applyStudentRewriteToSegment(seg, entry);
+          if (entry.usedFallback) {
+            showToast(`Guardrail fallback on ${seg.segment_id}: ${entry.guardrail.reason}.`);
+          } else {
+            showToast(
+              `Rewrote ${seg.segment_id} with Student ONNX (${(entry.latencyMs / 1000).toFixed(1)}s, ${entry.backend}).`,
+            );
+          }
+        })
+        .catch((err) => {
+          showToast(
+            `Rewrite failed for ${seg.segment_id}: ${err instanceof Error ? err.message : String(err)}`,
+            true,
+          );
+        });
+    });
+  }
+
   // Clicking card highlights matching block in iframe
   card.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement;
@@ -908,7 +1186,16 @@ function buildSegmentCard(seg: SegmentBlock, index: number): HTMLElement {
     editBox.classList.remove("open");
   });
 
-  // Initial audio & review statuses
+  // Initial audio, rewrite & review statuses
+  if (isStructuredRewriteKind(seg.kind)) {
+    const rwEntry = studentManager.getCachedEntry(seg.segment_id, readingMode, seg.raw_html);
+    updateCardRewriteBadge(
+      seg.segment_id,
+      rwEntry ? (rwEntry.usedFallback ? "fallback" : "ready") : studentManager.getStatus(seg.segment_id),
+      rwEntry ?? undefined,
+      studentManager.getError(seg.segment_id),
+    );
+  }
   const cached = ttsManager.getCachedEntry(seg.segment_id, spokenText, getSynthSettings());
   updateCardAudioBadge(
     seg.segment_id,
@@ -974,13 +1261,18 @@ function updateDocSummary(): void {
     .map(([kind, count]) => `${count} ${kind}`)
     .join(" · ");
   let teacherCount = 0;
+  let studentCount = 0;
   for (const seg of segments) {
-    if (formatTraceSourceBadge(tracesBySegId.get(seg.segment_id)).isTeacher) {
-      teacherCount += 1;
-    }
+    const b = formatTraceSourceBadge(tracesBySegId.get(seg.segment_id));
+    if (b.isStudent) studentCount += 1;
+    else if (b.isTeacher) teacherCount += 1;
   }
   const sourceSummary =
-    scriptSource === "teacher" && teacherCount > 0 ? ` · ${teacherCount} Teacher` : " · JS Baseline";
+    studentCount > 0
+      ? ` · ${studentCount} Student ONNX`
+      : scriptSource === "teacher" && teacherCount > 0
+        ? ` · ${teacherCount} Teacher`
+        : " · JS Baseline";
 
   docSummary.innerHTML = `
     <span><strong>${escapeHtml(currentSample.title)}</strong> (${escapeHtml(currentSample.doc_id)})</span>
@@ -995,15 +1287,27 @@ function processLoadedIframe(sample: SampleDocument, preserveEdits: boolean): vo
 
   const walked = walkAndTagIframeDocument(doc, sample.doc_id, readingMode);
   const nextSegments = walked.segments;
+  const nextBaseline = new Map<string, string>();
   const nextSpoken = new Map<string, string>();
   const nextTraces = new Map<string, AgentTrace>();
 
   for (const seg of nextSegments) {
+    const baselineText = walked.baselineSpokenBySegId[seg.segment_id];
+    nextBaseline.set(seg.segment_id, baselineText);
+
+    const cachedStudent =
+      scriptSource === "student" && isStructuredRewriteKind(seg.kind)
+        ? studentManager.getCachedEntry(seg.segment_id, readingMode, seg.raw_html)
+        : null;
     const matched =
       scriptSource === "teacher"
         ? matchBridgeTraceToSegment(seg, bridgeTracesForDoc, readingMode)
         : null;
-    const defaultSpoken = matched ? matched.spoken_text : walked.baselineSpokenBySegId[seg.segment_id];
+    const defaultSpoken = cachedStudent
+      ? cachedStudent.spokenText
+      : matched
+        ? matched.spoken_text
+        : baselineText;
     const keepEdited = preserveEdits && editedSegIds.has(seg.segment_id);
     const spokenText = keepEdited
       ? (spokenTextBySegId.get(seg.segment_id) ?? defaultSpoken)
@@ -1015,7 +1319,46 @@ function processLoadedIframe(sample: SampleDocument, preserveEdits: boolean): vo
       nextTraces.set(seg.segment_id, {
         ...existingTrace,
         spoken_text: spokenText,
-        reading_mode: existingTrace.lineage.label_source === "baseline_naive" ? readingMode : existingTrace.reading_mode,
+        reading_mode:
+          existingTrace.lineage.label_source === "baseline_naive"
+            ? readingMode
+            : existingTrace.reading_mode,
+      });
+    } else if (cachedStudent) {
+      nextTraces.set(seg.segment_id, {
+        segment: seg,
+        spoken_text: spokenText,
+        reading_mode: readingMode,
+        lineage: {
+          corpus_version: sample.corpus_version,
+          parser_version: "dom-walker-v1",
+          prompt_uri: STUDENT_PROMPT_URI,
+          trace_id: `tr-${seg.doc_id}-${seg.segment_id}-${runNonce}-onnx`,
+          label_source: cachedStudent.usedFallback ? "baseline_naive" : "student_onnx",
+          model_artifact_id: buildSafeStudentArtifactId(studentManager.getModelId()),
+          provider_base_url: null,
+        },
+        deterministic_checks: {
+          all_passed: cachedStudent.guardrail.passed,
+          numeric_parity: cachedStudent.guardrail.numericParityScore,
+          tts_hygiene: cachedStudent.guardrail.hygienePassed ? 1.0 : 0.0,
+          length_budget: 1.0,
+          checks: [
+            {
+              name: "js_guardrail",
+              passed: cachedStudent.guardrail.passed,
+              score: cachedStudent.guardrail.numericParityScore,
+              details: cachedStudent.guardrail.reason,
+            },
+          ],
+        },
+        judge_review: null,
+        human_review: storedReviews[getReviewKey(sample.doc_id, seg.segment_id)]?.review ?? null,
+        latency_ms: cachedStudent.latencyMs,
+        input_tokens: cachedStudent.inputTokens,
+        output_tokens: cachedStudent.outputTokens,
+        estimated_cost_usd: 0,
+        created_at_iso: new Date().toISOString(),
       });
     } else if (matched) {
       const overlayTrace: AgentTrace = {
@@ -1042,6 +1385,7 @@ function processLoadedIframe(sample: SampleDocument, preserveEdits: boolean): vo
   }
 
   segments = nextSegments;
+  baselineSpokenBySegId = nextBaseline;
   spokenTextBySegId = nextSpoken;
   tracesBySegId = nextTraces;
 
@@ -1162,6 +1506,24 @@ async function handleExportWav(): Promise<void> {
 
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i];
+      if (
+        scriptSource === "student" &&
+        studentManager.getModelId() &&
+        isStructuredRewriteKind(seg.kind) &&
+        !editedSegIds.has(seg.segment_id) &&
+        !studentManager.getCachedEntry(seg.segment_id, readingMode, seg.raw_html)
+      ) {
+        btnExportWav.textContent = `Rewriting ${i + 1}/${segments.length}…`;
+        const baseline = baselineSpokenBySegId.get(seg.segment_id) ?? seg.plain_text;
+        try {
+          const rw = await studentManager.rewriteSegment(seg, readingMode, baseline, "high");
+          applyStudentRewriteToSegment(seg, rw);
+        } catch (err) {
+          showToast(
+            `Export fallback on ${seg.segment_id}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
       const text = spokenTextBySegId.get(seg.segment_id) ?? "";
       let entry = ttsManager.getCachedEntry(seg.segment_id, text, synthSettings);
       if (!entry) {
@@ -1219,6 +1581,30 @@ btnPreload.addEventListener("click", () => {
   void ttsManager.init().catch((err) => {
     showToast(`TTS load failed: ${err instanceof Error ? err.message : String(err)}`, true);
   });
+});
+
+inputStudentModel.addEventListener("change", () => {
+  const modelId = inputStudentModel.value.trim();
+  saveStudentModelId(modelId);
+  studentManager.setModelId(modelId);
+});
+
+btnLoadStudent.addEventListener("click", () => {
+  const modelId = inputStudentModel.value.trim();
+  if (!modelId) {
+    showToast("Enter a Hugging Face Student ONNX repo ID first.", true);
+    inputStudentModel.focus();
+    return;
+  }
+  saveStudentModelId(modelId);
+  void studentManager
+    .init(modelId)
+    .then(() => {
+      showToast(`Student ONNX ready (${studentManager.getBackendLabel()}).`);
+    })
+    .catch((err) => {
+      showToast(`Student ONNX load failed: ${err instanceof Error ? err.message : String(err)}`, true);
+    });
 });
 
 btnPrev.addEventListener("click", () => player.prev());
@@ -1298,22 +1684,28 @@ function setReadingMode(next: ReadingMode): void {
 function setScriptSource(next: ScriptSource): void {
   if (scriptSource === next) return;
   scriptSource = next;
+  srcStudentBtn.classList.toggle("active", next === "student");
   srcTeacherBtn.classList.toggle("active", next === "teacher");
   srcBaselineBtn.classList.toggle("active", next === "baseline");
   if (currentSample && docFrame.contentDocument?.body) {
     player.stop();
     ttsManager.clearCache();
     processLoadedIframe(currentSample, false);
-    showToast(
-      next === "teacher"
-        ? "Using Teacher Agent scripts where available."
-        : "Showing Naive JS baseline scripts.",
-    );
+    const toastMsg =
+      next === "student"
+        ? studentManager.getModelId()
+          ? "Using in-browser Student ONNX (q4f16) for tables & math with JS fallback."
+          : "Student ONNX selected — enter a Hub repo ID in the top bar and click Load Student."
+        : next === "teacher"
+          ? "Using Teacher Agent scripts where available."
+          : "Showing Naive JS baseline scripts.";
+    showToast(toastMsg);
   }
 }
 
 modeDetailedBtn.addEventListener("click", () => setReadingMode("detailed"));
 modeSummaryBtn.addEventListener("click", () => setReadingMode("summary"));
+srcStudentBtn.addEventListener("click", () => setScriptSource("student"));
 srcTeacherBtn.addEventListener("click", () => setScriptSource("teacher"));
 srcBaselineBtn.addEventListener("click", () => setScriptSource("baseline"));
 
@@ -1364,6 +1756,7 @@ btnClearPasted.addEventListener("click", () => {
 window.addEventListener("beforeunload", () => {
   player.dispose();
   ttsManager.dispose();
+  studentManager.dispose();
 });
 
 // Boot

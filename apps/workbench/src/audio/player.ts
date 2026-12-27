@@ -1,5 +1,6 @@
 import type { BlockKind } from "../../../../contracts/schema.ts";
 import type { TtsManager, TtsSettings } from "../tts/ttsManager.ts";
+import { computeLookaheadIndices } from "../tts/ttsManager.ts";
 import { computeInterSegmentPauseMs } from "./wavEncoder.ts";
 
 export type PlaybackState = "idle" | "loading" | "playing" | "paused";
@@ -13,6 +14,8 @@ export interface PlaybackQueueItem {
 export interface PlaybackControllerCallbacks {
   getItems: () => readonly PlaybackQueueItem[];
   getSettings: () => TtsSettings;
+  prepareSegment?: (index: number, segmentId: string) => Promise<string | null>;
+  canPrefetchItem?: (index: number, segmentId: string) => boolean;
   onStateChange: (state: PlaybackState, activeIndex: number, errorMessage?: string) => void;
   onActiveSegmentChange: (index: number, segmentId: string | null) => void;
   onListenedDurationChange?: (segmentId: string, totalMs: number) => void;
@@ -166,23 +169,47 @@ export class PlaybackQueueController {
 
     const settings = this.callbacks.getSettings();
     const synthSettings = {
+      engineId: settings.engineId,
       language: settings.language,
       voice: settings.voice,
       steps: settings.steps,
       speed: settings.speed,
     };
 
-    // Kick off 2-segment look-ahead prefetch while preparing/playing segment i.
-    this.ttsManager.prefetchAhead(index, items, synthSettings);
+    const prefetchAllowed = (list: readonly PlaybackQueueItem[]): void => {
+      const lookahead = computeLookaheadIndices(index, list.length, 2);
+      for (const idx of lookahead) {
+        if (this.callbacks.canPrefetchItem && !this.callbacks.canPrefetchItem(idx, list[idx].segmentId)) {
+          continue;
+        }
+        const item = list[idx];
+        if (!item) continue;
+        if (this.ttsManager.getCachedEntry(item.segmentId, item.text, synthSettings)) continue;
+        void this.ttsManager.synthesizeSegment(item.segmentId, item.text, synthSettings, "prefetch").catch(() => {
+          // Error badge is surfaced via TtsManager callbacks.
+        });
+      }
+    };
 
     try {
+      let textToSpeak = currentItem.text;
+      if (this.callbacks.prepareSegment) {
+        const prepared = await this.callbacks.prepareSegment(index, currentItem.segmentId);
+        if (runId !== this.playRunId) return;
+        if (prepared !== null) {
+          textToSpeak = prepared;
+        }
+      }
+
+      prefetchAllowed(this.callbacks.getItems());
+
       const ctx = this.ensureAudioContext();
       if (ctx.state === "suspended") {
         await ctx.resume();
       }
       const entry = await this.ttsManager.synthesizeSegment(
         currentItem.segmentId,
-        currentItem.text,
+        textToSpeak,
         synthSettings,
         "high",
       );
@@ -200,7 +227,7 @@ export class PlaybackQueueController {
       this.pausedOffsetSec = 0;
 
       // Ensure look-ahead stays primed right as playback begins.
-      this.ttsManager.prefetchAhead(index, items, synthSettings);
+      prefetchAllowed(this.callbacks.getItems());
       this.startBufferSource(index, audioBuffer, 0, runId);
     } catch (err) {
       if (runId !== this.playRunId) return;

@@ -1,7 +1,7 @@
 import type { AgentTrace, ReadingMode, SegmentBlock } from "../../../../contracts/schema.ts";
 import { BRIDGE_BASE_URL } from "./samples.ts";
 
-export type ScriptSource = "teacher" | "baseline";
+export type ScriptSource = "student" | "teacher" | "baseline";
 
 export function normalizeTextFingerprint(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 64);
@@ -73,17 +73,31 @@ export function matchBridgeTraceToSegment(
   return null;
 }
 
-export function formatTraceSourceBadge(trace: AgentTrace | undefined): {
+export function formatTraceSourceBadge(
+  trace: AgentTrace | undefined,
+  options?: { usedFallback?: boolean },
+): {
   label: string;
   isTeacher: boolean;
+  isStudent: boolean;
 } {
+  if (options?.usedFallback) {
+    return { label: "Fallback · JS", isTeacher: false, isStudent: false };
+  }
   if (!trace || trace.lineage.label_source === "baseline_naive") {
-    return { label: "JS Baseline", isTeacher: false };
+    return { label: "JS Baseline", isTeacher: false, isStudent: false };
+  }
+  if (trace.lineage.label_source === "student_onnx") {
+    const label =
+      trace.reading_mode === "summary"
+        ? "Student ONNX · q4f16 · summary"
+        : "Student ONNX · q4f16";
+    return { label, isTeacher: false, isStudent: true };
   }
   const versionMatch = trace.lineage.prompt_uri.match(/\/(\d+)$/);
   const versionTag = versionMatch ? `v${versionMatch[1]}` : "";
   const parts = ["Teacher"];
   if (versionTag) parts.push(versionTag);
   if (trace.reading_mode === "summary") parts.push("summary");
-  return { label: parts.join(" · "), isTeacher: true };
+  return { label: parts.join(" · "), isTeacher: true, isStudent: false };
 }

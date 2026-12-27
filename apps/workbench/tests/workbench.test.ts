@@ -22,6 +22,21 @@ import {
   matchBridgeTraceToSegment,
 } from "../src/data/traces.ts";
 import {
+  checkStudentOutputGuardrail,
+  extractVisibleTextForGuardrail,
+} from "../src/llm/guardrail.ts";
+import {
+  STUDENT_SYSTEM_PROMPT,
+  buildSafeStudentArtifactId,
+  cleanStudentOutput,
+  formatStudentUserPrompt,
+  renderQwen35ChatPrompt,
+} from "../src/llm/prompt.ts";
+import {
+  buildRewriteCacheKey,
+  computeStudentLookaheadIndices,
+} from "../src/llm/studentManager.ts";
+import {
   DEFAULT_TTS_ENGINE_ID,
   NEUTTS_ENGINE_ID,
   NEUTTS_VOICE_PRESETS,
@@ -416,10 +431,12 @@ describe("Bridge trace overlay matcher", () => {
     expect(formatTraceSourceBadge(matched ?? undefined)).toEqual({
       label: "Teacher · v2",
       isTeacher: true,
+      isStudent: false,
     });
     expect(formatTraceSourceBadge(naive)).toEqual({
       label: "JS Baseline",
       isTeacher: false,
+      isStudent: false,
     });
   });
 
@@ -448,6 +465,7 @@ describe("Bridge trace overlay matcher", () => {
     expect(formatTraceSourceBadge(matched ?? undefined)).toEqual({
       label: "Teacher · v2 · summary",
       isTeacher: true,
+      isStudent: false,
     });
 
     expect(
@@ -460,5 +478,150 @@ describe("Bridge trace overlay matcher", () => {
         "detailed",
       ),
     ).toBeNull();
+  });
+
+  test("formats badges for student_onnx and guardrail fallback", () => {
+    const seg = makeSegment({});
+    const studentTrace = makeTeacherTrace(
+      seg,
+      "prompts:/student-system-prompt/1",
+      "detailed",
+      "Here is the monthly table.",
+      "student_onnx",
+    );
+    expect(formatTraceSourceBadge(studentTrace)).toEqual({
+      label: "Student ONNX · q4f16",
+      isTeacher: false,
+      isStudent: true,
+    });
+    expect(formatTraceSourceBadge(studentTrace, { usedFallback: true })).toEqual({
+      label: "Fallback · JS",
+      isTeacher: false,
+      isStudent: false,
+    });
+  });
+});
+
+describe("Student ONNX prompt, guardrail, and look-ahead helpers", () => {
+  test("renders Qwen3.5 non-thinking chat prompt and strips namespace from artifact ID", () => {
+    expect(STUDENT_SYSTEM_PROMPT).toContain("hands-free listener");
+    const seg: SegmentBlock = {
+      segment_id: "seg-002",
+      doc_id: "doc_1",
+      order_index: 1,
+      kind: "table",
+      raw_html: "<table><tr><td>$29</td></tr></table>",
+      plain_text: "$29",
+      surrounding_context: {
+        document_title: "Pricing",
+        heading_path: ["Plans"],
+        preceding_text: null,
+        following_text: null,
+        caption: "Monthly USD",
+      },
+      reading_mode: "detailed",
+      char_count: 3,
+      row_count: 1,
+    };
+    const userPrompt = formatStudentUserPrompt(seg, "detailed");
+    expect(userPrompt).toContain("Reading mode: detailed");
+    expect(userPrompt).toContain("Source HTML:\n<table><tr><td>$29</td></tr></table>");
+    const chat = renderQwen35ChatPrompt("SYS", "USR");
+    expect(chat).toBe(
+      "<|im_start|>system\nSYS<|im_end|>\n<|im_start|>user\nUSR<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+    );
+    expect(cleanStudentOutput('  "Tier\u2011one costs\u00a0$29."  ')).toBe("Tier-one costs $29.");
+    expect(buildSafeStudentArtifactId("any-namespace/domvox-qwen3.5-0.8b-onnx")).toBe(
+      "onnx:domvox-qwen3.5-0.8b-onnx@q4f16",
+    );
+  });
+
+  test("strips nested katex-html and footnote superscripts before checking parity", () => {
+    const html =
+      '<span class="katex-display"><span class="katex">' +
+      '<span class="katex-mathml"><math><mrow><mi>x</mi><mo>=</mo><mn>42</mn></mrow></math></span>' +
+      '<span class="katex-html" aria-hidden="true"><span><span>9999</span></span></span>' +
+      "</span></span>";
+    expect(extractVisibleTextForGuardrail(html)).toBe("x = 42");
+
+    const pass = checkStudentOutputGuardrail(html, "Here is the equation: x equals forty-two.", "detailed", "math");
+    expect(pass.passed).toBe(true);
+    expect(pass.numericParityScore).toBe(1);
+
+    const drop = checkStudentOutputGuardrail(html, "Here is the equation for x.", "detailed", "math");
+    expect(drop.passed).toBe(false);
+    expect(drop.missingNumbers).toContain("42");
+
+    const dirty = checkStudentOutputGuardrail(
+      html,
+      "<think>hmm</think> **x** = 42 \\frac{1}{2}",
+      "detailed",
+      "math",
+    );
+    expect(dirty.passed).toBe(false);
+    expect(dirty.hygienePassed).toBe(false);
+    expect(dirty.hygieneViolations).toContain("think_tag");
+    expect(dirty.hygieneViolations).toContain("markdown_emphasis");
+    expect(dirty.hygieneViolations).toContain("latex_delimiter");
+  });
+
+  test("enforces summary anchors and unit families in guardrail", () => {
+    const tableHtml =
+      "<table><thead><tr><th>Plan</th><th>Price</th><th>Uptime</th></tr></thead>" +
+      "<tbody><tr><td>A</td><td>$10</td><td>99.1%</td></tr>" +
+      "<tr><td>B</td><td>$20</td><td>99.5%</td></tr>" +
+      "<tr><td>C</td><td>$30</td><td>99.9%</td></tr></tbody></table>";
+    const ok = checkStudentOutputGuardrail(
+      tableHtml,
+      "Here is a summary of three plans priced from 10 to 30 dollars with uptime up to 99.9 percent.",
+      "summary",
+      "table",
+    );
+    expect(ok.passed).toBe(true);
+
+    const badUnit = checkStudentOutputGuardrail(
+      tableHtml,
+      "Here is a summary covering 10, 20, and 30 across plans.",
+      "summary",
+      "table",
+    );
+    expect(badUnit.passed).toBe(false);
+    expect(badUnit.missingUnits).toContain("currency:USD");
+    expect(badUnit.missingUnits).toContain("percent");
+  });
+
+  test("computes structured look-ahead indices and rewrite cache keys", () => {
+    const makeSeg = (id: string, kind: SegmentBlock["kind"]): SegmentBlock => ({
+      segment_id: id,
+      doc_id: "doc",
+      order_index: 0,
+      kind,
+      raw_html: `<p>${id}</p>`,
+      plain_text: id,
+      surrounding_context: {
+        document_title: null,
+        heading_path: [],
+        preceding_text: null,
+        following_text: null,
+        caption: null,
+      },
+      reading_mode: "detailed",
+      char_count: id.length,
+      row_count: null,
+    });
+    const list = [
+      makeSeg("s0", "prose"),
+      makeSeg("s1", "prose"),
+      makeSeg("s2", "table"),
+      makeSeg("s3", "prose"),
+      makeSeg("s4", "math"),
+      makeSeg("s5", "table"),
+    ];
+    expect(computeStudentLookaheadIndices(0, list, 2, 6)).toEqual([2, 4]);
+    const k1 = buildRewriteCacheKey("repo/m", "s2", "detailed", "<table>1</table>");
+    const k2 = buildRewriteCacheKey("repo/m", "s2", "summary", "<table>1</table>");
+    const k3 = buildRewriteCacheKey("repo/other", "s2", "detailed", "<table>1</table>");
+    expect(k1).not.toBe(k2);
+    expect(k1).not.toBe(k3);
   });
 });

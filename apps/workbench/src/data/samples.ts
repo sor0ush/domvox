@@ -17,14 +17,19 @@ export const BRIDGE_BASE_URL = "http://127.0.0.1:8000";
 export const BUNDLED_CORPUS_VERSION = "corpus-v1";
 export const PASTED_CORPUS_VERSION = "pasted-html-v1";
 
-const BUNDLED_HTML: Record<string, string> =
-  typeof import.meta.glob === "function"
-    ? import.meta.glob<string>("../../../../corpus/samples/*.html", {
-        query: "?raw",
-        import: "default",
-        eager: true,
-      })
-    : {};
+function loadBundledHtmlMap(): Record<string, string> {
+  try {
+    return import.meta.glob<string>("../../../../corpus/samples/*.html", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    });
+  } catch {
+    return {};
+  }
+}
+
+const BUNDLED_HTML: Record<string, string> = loadBundledHtmlMap();
 
 function extractBasename(path: string): string {
   const parts = path.split("/");
