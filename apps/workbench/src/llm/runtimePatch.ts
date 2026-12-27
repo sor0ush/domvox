@@ -166,3 +166,88 @@ export function patchQwen35Runtime<TTensor>(
 
   return { patchedInputs, headDim, numKvHeads };
 }
+
+export interface CacheRequestLike {
+  url: string;
+}
+
+export interface CacheResponseLike {
+  clone(): {
+    json(): Promise<unknown>;
+  };
+}
+
+export interface BrowserCacheLike {
+  keys(): Promise<readonly CacheRequestLike[]>;
+  match(request: CacheRequestLike | string): Promise<CacheResponseLike | undefined>;
+  delete(request: CacheRequestLike | string): Promise<boolean>;
+}
+
+const OBSOLETE_SINGLE_GRAPH_SUFFIXES = [
+  "/onnx/model_q4f16.onnx",
+  "/onnx/model_q4f16.onnx_data",
+  "/onnx/model_q4.onnx",
+  "/onnx/model_q4.onnx_data",
+];
+
+/**
+ * Evict stale `qwen3_5_text` / single-graph `model_q4f16` entries from
+ * Browser Cache Storage (`transformers-cache`) so migrated split `q4` repos
+ * (`embed_tokens_q4` + `decoder_model_merged_q4`) reload cleanly without
+ * requiring manual site-data clearing.
+ */
+export async function evictStaleModelCacheEntries(
+  cache: BrowserCacheLike,
+  modelId: string,
+  options?: { forceAll?: boolean },
+): Promise<number> {
+  const trimmed = modelId.trim().replace(/^\/+|\/+$/g, "");
+  if (!trimmed) return 0;
+
+  const marker = `/${trimmed}/resolve/`;
+  const allKeys = await cache.keys();
+  const matching = allKeys.filter((req) => req.url.includes(marker));
+  if (matching.length === 0) return 0;
+
+  if (options?.forceAll) {
+    let deleted = 0;
+    for (const req of matching) {
+      if (await cache.delete(req)) deleted += 1;
+    }
+    return deleted;
+  }
+
+  let purgeAllForModel = false;
+  const obsoleteEntries: CacheRequestLike[] = [];
+
+  for (const req of matching) {
+    if (OBSOLETE_SINGLE_GRAPH_SUFFIXES.some((suffix) => req.url.endsWith(suffix))) {
+      obsoleteEntries.push(req);
+    }
+    if (req.url.endsWith("/config.json")) {
+      try {
+        const res = await cache.match(req);
+        if (res) {
+          const cfg = (await res.clone().json()) as Record<string, unknown>;
+          const tjsCfg = cfg["transformers.js_config"] as Record<string, unknown> | undefined;
+          const extFmt = tjsCfg?.use_external_data_format as Record<string, unknown> | undefined;
+          if (
+            cfg.model_type === "qwen3_5_text" ||
+            (extFmt && "model" in extFmt && !("decoder_model_merged" in extFmt))
+          ) {
+            purgeAllForModel = true;
+          }
+        }
+      } catch {
+        purgeAllForModel = true;
+      }
+    }
+  }
+
+  const targets = purgeAllForModel ? matching : obsoleteEntries;
+  let deleted = 0;
+  for (const req of targets) {
+    if (await cache.delete(req)) deleted += 1;
+  }
+  return deleted;
+}

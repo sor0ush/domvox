@@ -97,6 +97,30 @@ async function disposeActive(): Promise<void> {
   initPromise = null;
 }
 
+async function purgeStaleBrowserCache(modelId: string, forceAll = false): Promise<number> {
+  if (typeof caches === "undefined") {
+    return 0;
+  }
+  try {
+    const cacheName = (env as { cacheKey?: string }).cacheKey ?? "transformers-cache";
+    const cache = await caches.open(cacheName);
+    return await evictStaleModelCacheEntries(cache as unknown as BrowserCacheLike, modelId, {
+      forceAll,
+    });
+  } catch {
+    return 0;
+  }
+}
+
+function isMissingRemoteFileError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("Could not locate file") ||
+    msg.includes("404") ||
+    msg.includes("Unsupported model type")
+  );
+}
+
 async function ensureLoaded(modelId: string): Promise<void> {
   const trimmed = modelId.trim();
   if (!trimmed) {
@@ -128,7 +152,7 @@ async function ensureLoaded(modelId: string): Promise<void> {
       }
     };
 
-    try {
+    const loadOnce = async (): Promise<void> => {
       const tok = (await AutoTokenizer.from_pretrained(trimmed, {
         progress_callback: onProgress,
       })) as unknown as TokenizerLike;
@@ -169,6 +193,26 @@ async function ensureLoaded(modelId: string): Promise<void> {
       );
       tokenizer = tok;
       model = loadedModel;
+    };
+
+    try {
+      const evicted = await purgeStaleBrowserCache(trimmed, false);
+      if (evicted > 0) {
+        onProgress({ status: "loading", file: `Cleared ${evicted} stale cached file(s)` });
+      }
+      try {
+        await loadOnce();
+      } catch (firstErr) {
+        if (!isMissingRemoteFileError(firstErr)) {
+          throw firstErr;
+        }
+        const cleared = await purgeStaleBrowserCache(trimmed, true);
+        if (cleared <= 0) {
+          throw firstErr;
+        }
+        onProgress({ status: "loading", file: "Refreshing model cache…" });
+        await loadOnce();
+      }
     } catch (err) {
       await disposeActive();
       throw err;

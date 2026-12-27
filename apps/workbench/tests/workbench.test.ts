@@ -33,7 +33,12 @@ import {
   formatStudentUserPrompt,
   renderQwen35ChatPrompt,
 } from "../src/llm/prompt.ts";
-import { patchQwen35Runtime, type PatchableQwen35Model } from "../src/llm/runtimePatch.ts";
+import {
+  evictStaleModelCacheEntries,
+  patchQwen35Runtime,
+  type BrowserCacheLike,
+  type PatchableQwen35Model,
+} from "../src/llm/runtimePatch.ts";
 import {
   buildRewriteCacheKey,
   computeStudentLookaheadIndices,
@@ -777,6 +782,72 @@ describe("Student ONNX prompt, guardrail, and look-ahead helpers", () => {
       2,
       "past_seq",
       256,
+    ]);
+  });
+
+  test("evicts stale qwen3_5_text / model_q4f16 browser cache entries without touching other models", async () => {
+    const makeMockCache = (entries: Record<string, unknown>): { cache: BrowserCacheLike; keys: () => string[] } => {
+      const store = new Map<string, unknown>(Object.entries(entries));
+      return {
+        cache: {
+          async keys() {
+            return Array.from(store.keys()).map((url) => ({ url }));
+          },
+          async match(req) {
+            const url = typeof req === "string" ? req : req.url;
+            if (!store.has(url)) return undefined;
+            const val = store.get(url);
+            return {
+              clone() {
+                return {
+                  async json() {
+                    if (val instanceof Error) throw val;
+                    return val;
+                  },
+                };
+              },
+            };
+          },
+          async delete(req) {
+            const url = typeof req === "string" ? req : req.url;
+            return store.delete(url);
+          },
+        },
+        keys: () => Array.from(store.keys()),
+      };
+    };
+
+    const stale = makeMockCache({
+      "https://huggingface.co/Sor0ush/domvox-qwen3.5-0.8b-onnx/resolve/main/config.json": {
+        model_type: "qwen3_5_text",
+        "transformers.js_config": { use_external_data_format: { model: 1 } },
+      },
+      "https://huggingface.co/Sor0ush/domvox-qwen3.5-0.8b-onnx/resolve/main/onnx/model_q4f16.onnx_data": {},
+      "https://huggingface.co/Supertone/supertonic-3/resolve/main/config.json": { model_type: "supertonic" },
+    });
+    expect(await evictStaleModelCacheEntries(stale.cache, "Sor0ush/domvox-qwen3.5-0.8b-onnx")).toBe(2);
+    expect(stale.keys()).toEqual([
+      "https://huggingface.co/Supertone/supertonic-3/resolve/main/config.json",
+    ]);
+
+    const fresh = makeMockCache({
+      "https://huggingface.co/Sor0ush/domvox-qwen3.5-0.8b-onnx/resolve/main/config.json": {
+        model_type: "qwen3_5",
+        "transformers.js_config": { use_external_data_format: { embed_tokens: 1, decoder_model_merged: 1 } },
+      },
+      "https://huggingface.co/Sor0ush/domvox-qwen3.5-0.8b-onnx/resolve/main/onnx/embed_tokens_q4.onnx_data": {},
+      "https://huggingface.co/Supertone/supertonic-3/resolve/main/config.json": { model_type: "supertonic" },
+    });
+    expect(await evictStaleModelCacheEntries(fresh.cache, "Sor0ush/domvox-qwen3.5-0.8b-onnx")).toBe(0);
+    expect(fresh.keys().length).toBe(3);
+
+    expect(
+      await evictStaleModelCacheEntries(fresh.cache, "Sor0ush/domvox-qwen3.5-0.8b-onnx", {
+        forceAll: true,
+      }),
+    ).toBe(2);
+    expect(fresh.keys()).toEqual([
+      "https://huggingface.co/Supertone/supertonic-3/resolve/main/config.json",
     ]);
   });
 });
