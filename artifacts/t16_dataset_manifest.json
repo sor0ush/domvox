@@ -1,0 +1,69 @@
+{
+  "recorded_at_iso": "2026-12-27T00:46:55.764278Z",
+  "seed": 42,
+  "zero_doc_leakage": true,
+  "starter_docs_held_out_in_test": 19,
+  "split_row_counts": {
+    "train": 1220,
+    "val": 152,
+    "test": 185
+  },
+  "split_doc_counts": {
+    "train": 857,
+    "val": 106,
+    "test": 125
+  },
+  "by_teacher_by_split": {
+    "train": {
+      "teacher:Qwen/Qwen4-35B-A3B": 335,
+      "teacher:google/gemma-4-31B-it": 307,
+      "teacher:openai/gpt-oss-120b": 243,
+      "teacher:zai-org/GLM-5.3-Flash": 335
+    },
+    "val": {
+      "teacher:Qwen/Qwen4-35B-A3B": 38,
+      "teacher:google/gemma-4-31B-it": 35,
+      "teacher:openai/gpt-oss-120b": 32,
+      "teacher:zai-org/GLM-5.3-Flash": 47
+    },
+    "test": {
+      "teacher:Qwen/Qwen4-35B-A3B": 66,
+      "teacher:google/gemma-4-31B-it": 34,
+      "teacher:openai/gpt-oss-120b": 35,
+      "teacher:zai-org/GLM-5.3-Flash": 50
+    }
+  },
+  "by_kind_mode_by_split": {
+    "train": {
+      "math_detailed": 290,
+      "table_detailed": 668,
+      "table_summary": 262
+    },
+    "val": {
+      "math_detailed": 35,
+      "table_detailed": 81,
+      "table_summary": 36
+    },
+    "test": {
+      "math_detailed": 42,
+      "table_detailed": 93,
+      "table_summary": 50
+    }
+  },
+  "v1_qwen4_counts_by_split": {
+    "train": 335,
+    "val": 38,
+    "test": 66
+  },
+  "rejected_traces_count": 384,
+  "human_verified_row_count": 32,
+  "pushed_to_hub": true,
+  "hub_repo_placeholder": "<hf-user>/domvox-traces",
+  "uploaded_files": [
+    "README.md",
+    "data/train.jsonl",
+    "data/val.jsonl",
+    "data/test.jsonl",
+    "data/rejected_traces.jsonl"
+  ]
+}

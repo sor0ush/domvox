@@ -1,0 +1,203 @@
+{
+  "recorded_at_iso": "2026-12-27T00:46:54.485766Z",
+  "total_traces": 2048,
+  "unique_docs": 1260,
+  "det_passed": 1941,
+  "det_pass_rate": 0.9478,
+  "judged_count": 1941,
+  "both_passed": 1557,
+  "judge_rejected": 384,
+  "overall_verified_rate": 0.7603,
+  "total_teacher_input_tokens": 2588402,
+  "total_teacher_output_tokens": 1989529,
+  "total_judge_input_tokens": 2596201,
+  "total_judge_output_tokens": 5894835,
+  "by_teacher": {
+    "teacher:Qwen/Qwen4-35B-A3B": {
+      "total": 548,
+      "det_passed": 534,
+      "det_pass_rate": 0.9745,
+      "judged": 534,
+      "both_passed": 439,
+      "judge_rejected": 95,
+      "judge_pass_rate": 0.8221,
+      "p50_latency_ms": 1537.29,
+      "p95_latency_ms": 6947.34,
+      "avg_input_tokens": 1269.6,
+      "avg_output_tokens": 562.4,
+      "avg_spoken_words": 111.8,
+      "by_kind_mode": {
+        "math_detailed": {
+          "total": 146,
+          "det_passed": 146,
+          "judged": 146,
+          "both_passed": 105,
+          "judge_rejected": 41,
+          "judge_pass_rate": 0.7192
+        },
+        "table_detailed": {
+          "total": 268,
+          "det_passed": 260,
+          "judged": 260,
+          "both_passed": 231,
+          "judge_rejected": 29,
+          "judge_pass_rate": 0.8885
+        },
+        "table_summary": {
+          "total": 134,
+          "det_passed": 128,
+          "judged": 128,
+          "both_passed": 103,
+          "judge_rejected": 25,
+          "judge_pass_rate": 0.8047
+        }
+      }
+    },
+    "teacher:google/gemma-4-31B-it": {
+      "total": 500,
+      "det_passed": 457,
+      "det_pass_rate": 0.914,
+      "judged": 457,
+      "both_passed": 376,
+      "judge_rejected": 81,
+      "judge_pass_rate": 0.8228,
+      "p50_latency_ms": 1032.86,
+      "p95_latency_ms": 2995.06,
+      "avg_input_tokens": 1227.5,
+      "avg_output_tokens": 168.6,
+      "avg_spoken_words": 92.4,
+      "by_kind_mode": {
+        "math_detailed": {
+          "total": 135,
+          "det_passed": 135,
+          "judged": 135,
+          "both_passed": 83,
+          "judge_rejected": 52,
+          "judge_pass_rate": 0.6148
+        },
+        "table_detailed": {
+          "total": 250,
+          "det_passed": 229,
+          "judged": 229,
+          "both_passed": 205,
+          "judge_rejected": 24,
+          "judge_pass_rate": 0.8952
+        },
+        "table_summary": {
+          "total": 115,
+          "det_passed": 93,
+          "judged": 93,
+          "both_passed": 88,
+          "judge_rejected": 5,
+          "judge_pass_rate": 0.9462
+        }
+      }
+    },
+    "teacher:openai/gpt-oss-120b": {
+      "total": 500,
+      "det_passed": 453,
+      "det_pass_rate": 0.906,
+      "judged": 453,
+      "both_passed": 310,
+      "judge_rejected": 143,
+      "judge_pass_rate": 0.6843,
+      "p50_latency_ms": 2170.61,
+      "p95_latency_ms": 6759.81,
+      "avg_input_tokens": 1379.7,
+      "avg_output_tokens": 687.2,
+      "avg_spoken_words": 103.3,
+      "by_kind_mode": {
+        "math_detailed": {
+          "total": 135,
+          "det_passed": 135,
+          "judged": 135,
+          "both_passed": 83,
+          "judge_rejected": 52,
+          "judge_pass_rate": 0.6148
+        },
+        "table_detailed": {
+          "total": 250,
+          "det_passed": 225,
+          "judged": 225,
+          "both_passed": 168,
+          "judge_rejected": 57,
+          "judge_pass_rate": 0.7467
+        },
+        "table_summary": {
+          "total": 115,
+          "det_passed": 93,
+          "judged": 93,
+          "both_passed": 59,
+          "judge_rejected": 34,
+          "judge_pass_rate": 0.6344
+        }
+      }
+    },
+    "teacher:zai-org/GLM-5.3-Flash": {
+      "total": 500,
+      "det_passed": 497,
+      "det_pass_rate": 0.994,
+      "judged": 497,
+      "both_passed": 432,
+      "judge_rejected": 65,
+      "judge_pass_rate": 0.8692,
+      "p50_latency_ms": 8903.21,
+      "p95_latency_ms": 33479.48,
+      "avg_input_tokens": 1178.1,
+      "avg_output_tokens": 2506.8,
+      "avg_spoken_words": 118.0,
+      "by_kind_mode": {
+        "math_detailed": {
+          "total": 135,
+          "det_passed": 135,
+          "judged": 135,
+          "both_passed": 96,
+          "judge_rejected": 39,
+          "judge_pass_rate": 0.7111
+        },
+        "table_detailed": {
+          "total": 250,
+          "det_passed": 250,
+          "judged": 250,
+          "both_passed": 238,
+          "judge_rejected": 12,
+          "judge_pass_rate": 0.952
+        },
+        "table_summary": {
+          "total": 115,
+          "det_passed": 112,
+          "judged": 112,
+          "both_passed": 98,
+          "judge_rejected": 14,
+          "judge_pass_rate": 0.875
+        }
+      }
+    }
+  },
+  "by_kind_mode": {
+    "math_detailed": {
+      "total": 551,
+      "det_passed": 551,
+      "judged": 551,
+      "both_passed": 367,
+      "judge_rejected": 184,
+      "judge_pass_rate": 0.6661
+    },
+    "table_detailed": {
+      "total": 1018,
+      "det_passed": 964,
+      "judged": 964,
+      "both_passed": 842,
+      "judge_rejected": 122,
+      "judge_pass_rate": 0.8734
+    },
+    "table_summary": {
+      "total": 479,
+      "det_passed": 426,
+      "judged": 426,
+      "both_passed": 348,
+      "judge_rejected": 78,
+      "judge_pass_rate": 0.8169
+    }
+  }
+}

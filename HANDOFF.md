@@ -1,8 +1,8 @@
 # domvox — Live Handoff State
 
 - **Last tool used:** `agy` (Antigravity)
-- **Current Phase:** Phase 3 In Progress (`T-15` Complete — Ready for `T-16` HF Dataset Split & Push)
-- **Active Task:** `T-16` — Doc-level `train`/`val`/`test` split, strict `privacy.py` PII gate, and push `datasets/<hf-user>/domvox-traces` via `HF_HUB_TOKEN`
+- **Current Phase:** Phase 3 Complete (`T-15` Multi-Teacher v2 + `T-16` HF Dataset Push Done — Ready for `T-17` Modal Training)
+- **Active Task:** `T-17` — Modal `L40S`/`A100` LoRA SFT + optional GRPO on `Qwen/Qwen3.5-0.8B` using `datasets/<hf-user>/domvox-traces`, followed by 4-bit ONNX export
 - **Completed Tasks:**
   - `T-01` (`fb71ed1`) — Repo scaffold, `uv` environment, Bun/Vite workbench scaffold, credential-isolated `.env`, `packages/eval_pipeline/clients.py`, `pre-commit` + `gitleaks` + `scripts/pii_guard.py` guard, `AGENTS.md`, `HANDOFF.md`, `README.md`, repo-local noreply git identity.
   - `T-02` (`ceef6df`) + `T-03`..`T-11` (`ecbfa79`) — Phase 1 committed cleanly (63 files, pre-commit `gitleaks` + `pii-guard` passed, `45/45` pytest, `14/14` Bun tests, `tsc && vite build` green, `Qwen/Qwen3.5-0.8B` Modal L4 dry-run verified at `512.43 MB`, official `Supertone/supertonic-3` live-verified in Chrome, `specs/` docs synced, `/traces` Teacher overlay + expandable multiline review notes).
@@ -27,6 +27,19 @@
       - Judged: **`534 / 534`** (`720,247 in / 1,610,435 out` tokens).
       - **Double-verified positives (`both_passed`): `439`** (`231` `table_detailed`, `103` `table_summary`, `105` `math_detailed`).
       - **Judge-rejected contrasts (for DPO): `95`** (`29` `table_detailed`, `25` `table_summary`, `41` `math_detailed`).
+  - `T-15 v2` (`31fc175`, multi-teacher scale + evals) — Added multi-teacher pool support (`clients.py`, `teacher_agent.py`, `eval_suite.py`), Unicode hyphen/space normalization, chunk-level Judge retries, `mlruns/` + `corpus/generated_*/` + `artifacts/dataset_export/` in `.gitignore`, and expanded `corpus_generator.py` (`52` KaTeX + `51` MathML canonical equations + parametric generators + `--scale`/`--prefix`). Generated `corpus/generated_v2/` (`930` docs, `1,950` selectable tasks, PII-clean). Smoke-tested 6 candidate models (`nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16` parroted context; `MiniMaxAI/MiniMax-M3.1-Flash` hallucinated SLA on `Scale`; `mistralai/Mistral-Large-4-1T-A52B` exhausted `4096` tokens on item 1 / burned `19.9K` out tokens on 3 items); selected **`zai-org/GLM-5.3-Flash`** (`--max-tokens 8192`).
+    - Generated **`1,500 / 1,500`** disjoint stratified traces (`error_count=0`, `artifacts/t15_v2_multiteacher_traces.jsonl`, 1 transient `finish_reason=length` item resolved via `--resume --max-tokens 12288`):
+      - `zai-org/GLM-5.3-Flash`: `497/500 (99.4%)` det pass (`589,045 in / 1,253,399 out`).
+      - `google/gemma-4-31B-it`: `457/500 (91.4%)` det pass (`613,747 in / 84,319 out`).
+      - `openai/gpt-oss-120b`: `453/500 (90.6%)` det pass (`689,867 in / 343,615 out`).
+    - Calibrated `DeepSeek-V4.1-Flash` Judge pass (`artifacts/t15_v2_judged_traces.jsonl`, combined `548` `Qwen4` + `1,500` new = **`2,048`** traces, reusing `534` existing `Qwen4` reviews, `1,407` newly judged in `1h08m44s`, summary in `artifacts/t15_v2_eval_summary.json`):
+      - Overall: **`1,941 / 2,048 (94.78%)`** det pass, **`1,557 / 2,048 (76.03%)`** double-verified positives (`80.22%` Judge pass rate), **`384`** Judge-rejected DPO contrasts (`2,588,402 in / 1,989,529 out` Teacher; `2,596,201 in / 5,894,835 out` Judge).
+      - By teacher (Judge pass rate on det-passing traces): **`GLM-5.3-Flash` `432/497 (86.92%)`**, **`gemma-4-31B-it` `376/457 (82.28%)`**, **`Qwen4-35B-A3B` `439/534 (82.21%)`**, **`gpt-oss-120b` `310/453 (68.43%)`**.
+      - By category (`both_passed / judged`): `table_detailed` `842/964 (87.34%)`, `table_summary` `348/426 (81.69%)`, `math_detailed` `367/551 (66.61%)`.
+  - `T-16` *(done, `packages/eval_pipeline/dataset_export.py`, `tests/test_dataset_export.py`, `artifacts/t16_dataset_manifest.json`)* — Built deterministic doc-level splitter (`zero_doc_leakage=true`), strict `DatasetExportRow` PII-gated exporter, Dataset Card generator, and `HF_HUB_TOKEN`-only Hub push (`api.whoami()` kept strictly in memory; repo placeholder `<hf-user>/domvox-traces`):
+    - Splits: **`train=1,220` rows (`857` docs)**, **`val=152` rows (`106` docs)**, **`test=185` rows (`125` docs, incl. `19/20` starter HTML docs; `19_changelog_and_migration_guide` had no passing trace)**, **`rejected_traces.jsonl=384`**, **`human_verified_row_count=32`**.
+    - All 4 teachers balanced in every split (`train`: `Qwen4=335`, `GLM=335`, `Gemma=307`, `gpt-oss=243`).
+    - Pushed and verified all 5 files (`README.md`, `data/train.jsonl`, `data/val.jsonl`, `data/test.jsonl`, `data/rejected_traces.jsonl`) on **`datasets/<hf-user>/domvox-traces`** (`pushed_to_hub=true`).
   - `T-02` (`ceef6df`) — Frozen `contracts/schema.py`, `contracts/__init__.py`, and matching `contracts/schema.ts` with `StrictModel` (`ConfigDict(extra="forbid")`), `LineageFields` (6 required lineage fields + validated `provider_base_url`), `SurroundingContext`, `SegmentBlock` (with `reading_mode` + `row_count`), `DeterministicChecks`, `HumanReview` (`script_listenability` vs. `voice_delivery` + exact 6 `FailureTag`s), `JudgeReview`, `AgentTrace` (trace-ID consistency checks), `DatasetExportRow` (public export allowlist), `EvalBenchmarkSummary`; `packages/eval_pipeline/privacy.py` export gate; standardized workbench on Bun (removed redundant `apps/workbench/package-lock.json`); updated `tests/test_contracts_and_privacy.py`.
   - `T-03` (`ecbfa79`) — Created 20 diverse, synthetic, PII-free, standalone `srcdoc`-safe HTML samples in `corpus/samples/` + `tests/test_corpus_samples.py`.
   - `T-04` (`ecbfa79`) — Two-pane workbench UI & deterministic DOM splitter inside `apps/workbench/`:
@@ -97,7 +110,8 @@
 - Cross-language TS → Python schema validation: `bun -e ... | uv run python -c ...` → `Cross-language schema validation OK: tr-01_saas_pricing_grid-seg-001-crossval / rev-...`
 - `T-12` batch generation: `uv run python -m packages.eval_pipeline.teacher_agent --batch --max-samples 48` (resumed once via `--resume` after 1 transient empty-content reply) → `48/48` traces (`error_count=0`), `38/48` (`79.17%`) passed all checks (`28/30` primary, `11/11` math), `tts_hygiene=1.0`, `numeric_parity=0.9638`, `length_budget=0.9905`, `76,364 in / 62,663 out`, `corpus_version=ecbfa79`, `prompt_uri=prompts:/table-to-speech/2`, `artifacts/traces.jsonl` PII-clean
 - `T-14` Judge calibration: `uv run python -m packages.eval_pipeline.eval_suite --calibrate --n-positive 12 --n-negative 8 --max-workers 2` → run `dd190748d70a4ae999690a561ace47cf`, **`agreement=0.95` (`19/20`), `TPR=0.9167`, `TNR=1.0`, `F1=0.9565`, `cohen_kappa=0.898`, `meets_gate=True`**, registered `prompts:/judge-rubric/1` (`@aligned-v1`) & `spoken_clarity` v1
-- Python tests: `uv run pytest -v` → `55 passed in 14.19s`
+- Python tests: `uv run pytest -v` → `61 passed in 20s`
+- `T-16` export & HF Hub push: `uv run python -m packages.eval_pipeline.dataset_export --traces artifacts/t15_v2_judged_traces.jsonl --labels artifacts/labels.jsonl --out-dir artifacts/dataset_export --manifest-out artifacts/t16_dataset_manifest.json --eval-summary-out artifacts/t15_v2_eval_summary.json --push-to-hub` → `train=1,220`, `val=152`, `test=185`, `rejected=384`, `zero_doc_leakage=true`, `pushed_to_hub=true` (all 5 files verified on `datasets/<hf-user>/domvox-traces`)
 - Modal L4 dry-run (`T-11`): `uv run modal run packages/training/modal_train.py --dry-run` → `Qwen/Qwen3.5-0.8B`, `10` synthetic rows, `2` SFT steps (`train_loss=2.5369`, 10 hybrid LoRA targets), Trackio logged (`dry-run-q4f16-export`), `512.43 MB < 850.0 MB` (`onnx/model_q4f16.onnx` `0.31 MB`, `onnx/model_q4f16.onnx_data` `492.12 MB`, `tokenizer.json` `19.99 MB`), `ort_verified_files=["onnx/model_q4f16.onnx"]`, `pushed_to_hub=False`
 - Live smoke test (v2 prompt `prompts:/table-to-speech/2`, 3 Teacher + 1 Judge): `uv run python -m packages.eval_pipeline.teacher_agent --smoke` → `trace_count=3`; offline re-score after header-scale fix → all 3 v2 traces `(1.0, 1.0, 1.0)`; `SPOKEN_CLARITY_GUIDELINES` updated for silent `<sup>` footnote markers
 - PII guard (`AGENTS.md`, `HANDOFF.md`, `specs/*.md`, Phase 1B/1C files, `artifacts/traces.jsonl`): `python3 scripts/pii_guard.py --files ...` → `PII GUARD OK`
@@ -106,11 +120,10 @@
 - Review bridge API: `uv run python -m packages.eval_pipeline.bridge_api` (serves on `http://127.0.0.1:8000`)
 
 ## Exact Next Step
-1. Start **`T-16`** (Dataset Split & HF Hub Push):
-   - Deterministically split `artifacts/t15_judged_traces.jsonl` (`439` double-verified positives + `95` Judge-rejected contrasts + `14` det-failed traces) at the **document level** (`doc_id`) into `train`/`val`/`test` with zero doc leakage across splits.
-   - Export through `export_dataset_rows_jsonl()` (`packages/eval_pipeline/privacy.py`) enforcing `DatasetExportRow` (`extra="forbid"`) and `scripts/pii_guard.py`.
-   - Push permanent dataset to `datasets/<hf-user>/domvox-traces` strictly via `get_hub_api()` (`HF_HUB_TOKEN` only).
-2. Proceed into **`T-17`** (Modal `L40S`/`A100` LoRA SFT + optional GRPO on `Qwen/Qwen3.5-0.8B`).
+1. Start **`T-17`** (Modal `L40S`/`A100` LoRA SFT + optional GRPO on `Qwen/Qwen3.5-0.8B`):
+   - Train LoRA SFT on the multi-teacher `train` split (`1,220` rows, `val=152`, keeping `test=185` strictly held out) from `artifacts/dataset_export/data/` or `datasets/<hf-user>/domvox-traces` (plus optional `v1`-only Qwen4 ablation filtering `model_artifact_id == "teacher:Qwen/Qwen4-35B-A3B"` on the same frozen `test` split).
+   - Export merged 4-bit ONNX (`q4f16`, `< 850 MB`) and push verified runtime to `<hf-user>/domvox-qwen3.5-0.8b-onnx` via `HF_HUB_TOKEN`.
+2. Proceed into **`T-18`..`T-20`** (browser ONNX integration + held-out 4-way benchmark eval).
 
 ## Ready Prompts for Next Lanes
 
