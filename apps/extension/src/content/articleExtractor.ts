@@ -253,6 +253,35 @@ export function isLayoutTable(table: Element): boolean {
   return false;
 }
 
+const DISPLAY_MATH_SELECTOR =
+  ".katex-display, math[display='block'], mjx-container[display='true'], .mwe-math-element-block";
+
+function isEquationLayoutTable(el: Element): boolean {
+  if (el.tagName.toUpperCase() !== "TABLE") return false;
+  const cls = typeof el.className === "string" ? el.className : el.getAttribute("class") ?? "";
+  return /(?:^|\s)(?:ltx_equation|ltx_equationgroup|ltx_eqn_table)(?:\s|$)/i.test(cls) &&
+    el.querySelector("math") !== null;
+}
+
+function isDisplayMathOnlyWrapper(el: Element): boolean {
+  const tag = el.tagName.toUpperCase();
+  if (tag !== "DIV" && tag !== "P") return false;
+  const nonMathSelector = BLOCK_SELECTOR.replace(
+    ",.katex-display,math[display='block'],mjx-container[display='true']",
+    "",
+  );
+  if (el.querySelector(nonMathSelector) !== null) return false;
+  const displayMathNodes = Array.from(el.querySelectorAll(DISPLAY_MATH_SELECTOR));
+  if (displayMathNodes.length !== 1) return false;
+  // Treat wrapper as pure display math only when no meaningful non-math prose surrounds it.
+  const clone = el.cloneNode(true) as Element;
+  for (const m of Array.from(clone.querySelectorAll(DISPLAY_MATH_SELECTOR))) {
+    m.remove();
+  }
+  const leftover = normalizeWhitespace(clone.textContent ?? "").replace(/^[\s.,;:()[\]]+|[\s.,;:()[\]]+$/g, "");
+  return leftover.length === 0;
+}
+
 function isSingleMathWrapper(el: Element): boolean {
   if (el.tagName.toUpperCase() !== "DIV") return false;
   const nonMathSelector = BLOCK_SELECTOR.replace(
@@ -301,12 +330,13 @@ export function classifyRealElement(el: Element): BlockKind | null {
     }
   }
   if (tag === "TABLE") {
+    if (isEquationLayoutTable(el)) return "math";
     return isLayoutTable(el) ? null : "table";
   }
   if (el.classList.contains("katex-display")) return "math";
   if (tag === "MATH" && el.getAttribute("display") === "block") return "math";
   if (tag === "MJX-CONTAINER" && el.getAttribute("display") === "true") return "math";
-  if (isSingleMathWrapper(el)) return "math";
+  if (isSingleMathWrapper(el) || isDisplayMathOnlyWrapper(el)) return "math";
   if (tag === "PRE") return "code";
   if (tag === "UL" || tag === "OL" || tag === "DL") return "list";
   if (tag === "P" || tag === "BLOCKQUOTE") return "prose";
@@ -479,6 +509,18 @@ export function extractRawHtmlForSegment(el: Element, kind: BlockKind): string {
     if (assistiveMath) {
       return assistiveMath.outerHTML;
     }
+    // For LaTeXML/arXiv equation tables or single-equation wrappers, pass clean <math> elements
+    // instead of layout table boilerplate.
+    const tag = el.tagName.toUpperCase();
+    if (tag !== "MATH" && !el.classList.contains("katex-display")) {
+      const mathNodes = Array.from(el.querySelectorAll("math"));
+      if (mathNodes.length === 1) {
+        return mathNodes[0].outerHTML;
+      }
+      if (mathNodes.length > 1) {
+        return `<div class="math-group">${mathNodes.map((m) => m.outerHTML).join("")}</div>`;
+      }
+    }
   }
   return el.outerHTML;
 }
@@ -595,6 +637,7 @@ export function walkRealWebDocument(
     kind: BlockKind;
     headingPath: string[];
     caption: string | null;
+    overridePlainText?: string;
   }> = [];
   let filteredNoiseNodes = 0;
 
@@ -623,6 +666,58 @@ export function walkRealWebDocument(
     if (kind !== null) {
       const plain = extractCleanElementText(node);
       if (!plain) return;
+
+      // Wikipedia and academic articles often place <math display="block"> inline inside a <p>.
+      // Split such paragraphs cleanly into prose + math segments so the Student ONNX model rewrites the formula.
+      if (kind === "prose" && node.tagName.toUpperCase() === "P") {
+        const displayMathChildren = Array.from(node.querySelectorAll(DISPLAY_MATH_SELECTOR)).filter(
+          (m) => m.parentElement === node || m.closest("p") === node,
+        );
+        if (displayMathChildren.length > 0) {
+          const pieces: Array<{ kind: BlockKind; el: Element; text: string }> = [];
+          let proseBuf = "";
+          const flushProse = (): void => {
+            const clean = normalizeWhitespace(proseBuf);
+            proseBuf = "";
+            if (clean && clean.replace(/^[\s.,;:()[\]]+|[\s.,;:()[\]]+$/g, "").length > 0) {
+              pieces.push({ kind: "prose", el: node, text: clean });
+            }
+          };
+          for (const child of Array.from(node.childNodes)) {
+            if (child.nodeType === Node.ELEMENT_NODE) {
+              const childEl = child as Element;
+              const isDisplayMath =
+                childEl.matches(DISPLAY_MATH_SELECTOR) ||
+                (childEl.tagName.toUpperCase() === "SPAN" &&
+                  childEl.classList.contains("mwe-math-element-block"));
+              if (isDisplayMath) {
+                flushProse();
+                const mText = extractCleanElementText(childEl);
+                if (mText) {
+                  pieces.push({ kind: "math", el: childEl, text: mText });
+                }
+                continue;
+              }
+              proseBuf += ` ${extractCleanElementText(childEl)}`;
+            } else if (child.nodeType === Node.TEXT_NODE) {
+              proseBuf += child.textContent ?? "";
+            }
+          }
+          flushProse();
+          if (pieces.some((p) => p.kind === "math")) {
+            for (const piece of pieces) {
+              collected.push({
+                el: piece.el,
+                kind: piece.kind,
+                headingPath: headingStack.map((item) => item.text),
+                caption: null,
+                overridePlainText: piece.kind === "prose" ? piece.text : undefined,
+              });
+            }
+            return;
+          }
+        }
+      }
 
       if (kind === "heading") {
         const level = HEADING_LEVEL_MAP[node.tagName.toUpperCase()] ?? 6;
@@ -657,10 +752,22 @@ export function walkRealWebDocument(
     }
   }
 
-  const plainTexts = collected.map((entry) => extractCleanElementText(entry.el));
+  const plainTexts = collected.map(
+    (entry) => entry.overridePlainText ?? extractCleanElementText(entry.el),
+  );
   const segments: SegmentBlock[] = [];
   const baselineSpokenBySegId: Record<string, string> = {};
   let structuredBlocks = 0;
+
+  const appendSegIdToElement = (el: Element, segIds: string[]): void => {
+    if (segIds.length === 0) return;
+    if (!el.getAttribute("data-seg-id")) {
+      el.setAttribute("data-seg-id", segIds[0]);
+    }
+    const existing = (el.getAttribute("data-seg-ids") ?? "").trim().split(/\s+/).filter(Boolean);
+    const merged = [...existing, ...segIds];
+    el.setAttribute("data-seg-ids", merged.join(" "));
+  };
 
   for (let i = 0; i < collected.length; i += 1) {
     const entry = collected[i];
@@ -696,16 +803,12 @@ export function walkRealWebDocument(
         segments.push(segment);
         baselineSpokenBySegId[segmentId] = chunk;
       }
-      if (elementSegIds.length > 0) {
-        entry.el.setAttribute("data-seg-id", elementSegIds[0]);
-        entry.el.setAttribute("data-seg-ids", elementSegIds.join(" "));
-      }
+      appendSegIdToElement(entry.el, elementSegIds);
       continue;
     }
 
     const segmentId = `seg-${String(segments.length + 1).padStart(3, "0")}`;
-    entry.el.setAttribute("data-seg-id", segmentId);
-    entry.el.setAttribute("data-seg-ids", segmentId);
+    appendSegIdToElement(entry.el, [segmentId]);
     if (entry.kind === "table" || entry.kind === "math") {
       structuredBlocks += 1;
     }
@@ -715,12 +818,17 @@ export function walkRealWebDocument(
         ? countTableRows(entry.el as HTMLTableElement)
         : null;
 
+    const rawHtml =
+      entry.overridePlainText !== undefined
+        ? `<p>${plainText.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`
+        : extractRawHtmlForSegment(entry.el, entry.kind);
+
     const segment: SegmentBlock = {
       segment_id: segmentId,
       doc_id: docId,
       order_index: segments.length,
       kind: entry.kind,
-      raw_html: extractRawHtmlForSegment(entry.el, entry.kind),
+      raw_html: rawHtml,
       plain_text: plainText,
       surrounding_context: surroundingContext,
       reading_mode: readingMode,
@@ -729,7 +837,10 @@ export function walkRealWebDocument(
     };
 
     segments.push(segment);
-    baselineSpokenBySegId[segmentId] = generateBaselineSpokenText(segment, entry.el, readingMode);
+    baselineSpokenBySegId[segmentId] =
+      entry.overridePlainText !== undefined
+        ? plainText
+        : generateBaselineSpokenText(segment, entry.el, readingMode);
   }
 
   return {
@@ -742,22 +853,244 @@ export function walkRealWebDocument(
   };
 }
 
-export function findSegmentIndexForElement(doc: Document, targetEl: Element | null): number {
-  if (!targetEl) return 0;
-  const direct = targetEl.closest("[data-seg-id]");
-  const segId = direct?.getAttribute("data-seg-id");
-  if (!segId) {
-    // Target might wrap a segment (e.g., user right-clicked a section container).
-    const inside = targetEl.querySelector("[data-seg-id]");
-    const insideId = inside?.getAttribute("data-seg-id");
-    if (!insideId) return 0;
-    const all = Array.from(doc.querySelectorAll("[data-seg-id]"));
-    const idx = all.findIndex((el) => el.getAttribute("data-seg-id") === insideId);
-    return idx >= 0 ? idx : 0;
+export interface FindSegmentOptions {
+  point?: { x: number; y: number } | null;
+  contextHint?: { selectionText?: string; linkUrl?: string };
+}
+
+function resolveSegIdToIndex(
+  doc: Document,
+  segId: string,
+  segments?: readonly SegmentBlock[],
+): number {
+  if (segments && segments.length > 0) {
+    const idx = segments.findIndex((s) => s.segment_id === segId);
+    if (idx >= 0) return idx;
   }
   const all = Array.from(doc.querySelectorAll("[data-seg-id]"));
   const idx = all.findIndex((el) => el.getAttribute("data-seg-id") === segId);
   return idx >= 0 ? idx : 0;
+}
+
+function isRectVisibleInViewport(rect: DOMRect, viewportHeight: number): boolean {
+  return (rect.width > 0 || rect.height > 0) && rect.bottom > 16 && rect.top < viewportHeight - 16;
+}
+
+function findNearestTaggedElementToPoint(
+  candidates: readonly Element[],
+  point: { x: number; y: number },
+): Element | null {
+  let hasLayout = false;
+  let bestBandEl: Element | null = null;
+  let bestBandDx = Infinity;
+  let bestBelowEl: Element | null = null;
+  let bestBelowDy = Infinity;
+  let bestOverallEl: Element | null = null;
+  let bestOverallDist = Infinity;
+
+  for (const el of candidates) {
+    if (typeof el.getBoundingClientRect !== "function") continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+    hasLayout = true;
+
+    const dx =
+      point.x < rect.left ? rect.left - point.x : point.x > rect.right ? point.x - rect.right : 0;
+    const dy =
+      point.y < rect.top ? rect.top - point.y : point.y > rect.bottom ? point.y - rect.bottom : 0;
+
+    if (point.y >= rect.top - 4 && point.y <= rect.bottom + 4) {
+      if (dx < bestBandDx) {
+        bestBandDx = dx;
+        bestBandEl = el;
+      }
+    } else if (rect.top >= point.y && rect.top - point.y < bestBelowDy) {
+      bestBelowDy = rect.top - point.y;
+      bestBelowEl = el;
+    }
+
+    const dist = dy * 2 + dx * 0.25;
+    if (dist < bestOverallDist) {
+      bestOverallDist = dist;
+      bestOverallEl = el;
+    }
+  }
+
+  if (!hasLayout) return null;
+  if (bestBandEl) return bestBandEl;
+  if (bestBelowEl && bestBelowDy <= 80) return bestBelowEl;
+  return bestOverallEl;
+}
+
+function findTopmostVisibleTaggedElement(doc: Document): Element | null {
+  const win = doc.defaultView;
+  const viewportHeight = win?.innerHeight ?? 0;
+  if (viewportHeight <= 0) return null;
+
+  const all = Array.from(doc.querySelectorAll("[data-seg-id]"));
+  let bestInView: Element | null = null;
+  let bestTop = Infinity;
+  let firstIntersecting: Element | null = null;
+  let hasLayout = false;
+
+  for (const el of all) {
+    if (typeof el.getBoundingClientRect !== "function") continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+    hasLayout = true;
+    if (!isRectVisibleInViewport(rect, viewportHeight)) continue;
+    if (!firstIntersecting) firstIntersecting = el;
+    if (rect.top >= -8 && rect.top < bestTop) {
+      bestTop = rect.top;
+      bestInView = el;
+    }
+  }
+
+  if (!hasLayout) return null;
+  return bestInView ?? firstIntersecting;
+}
+
+export function findSegmentIndexForElement(
+  doc: Document,
+  targetEl: Element | null,
+  segments?: readonly SegmentBlock[],
+  options?: FindSegmentOptions,
+): number {
+  // 1. Direct hit on (or inside) a tagged segment element.
+  if (targetEl) {
+    const direct = targetEl.closest("[data-seg-id]");
+    const directId = direct?.getAttribute("data-seg-id");
+    if (directId) {
+      return resolveSegIdToIndex(doc, directId, segments);
+    }
+  }
+
+  // 2. Right-click coordinate hit-testing (handles clicking in margins/gaps inside an article wrapper).
+  const point = options?.point ?? null;
+  if (point) {
+    if (typeof doc.elementsFromPoint === "function") {
+      try {
+        for (const hit of doc.elementsFromPoint(point.x, point.y)) {
+          if (hit.closest("#domvox-shadow-host")) continue;
+          const segId = hit.closest("[data-seg-id]")?.getAttribute("data-seg-id");
+          if (segId) return resolveSegIdToIndex(doc, segId, segments);
+        }
+      } catch {
+        // Ignore synthetic DOM elementsFromPoint errors.
+      }
+    }
+    const scoped = targetEl ? Array.from(targetEl.querySelectorAll("[data-seg-id]")) : [];
+    const candidates = scoped.length > 0 ? scoped : Array.from(doc.querySelectorAll("[data-seg-id]"));
+    const nearest = findNearestTaggedElementToPoint(candidates, point);
+    const nearestId = nearest?.getAttribute("data-seg-id");
+    if (nearestId) {
+      return resolveSegIdToIndex(doc, nearestId, segments);
+    }
+  }
+
+  // 3. Small wrapper target without coordinates (e.g., right-clicked a single-block wrapper).
+  if (targetEl) {
+    const insideAll = Array.from(targetEl.querySelectorAll("[data-seg-id]"));
+    if (insideAll.length === 1) {
+      const onlyId = insideAll[0].getAttribute("data-seg-id");
+      if (onlyId) return resolveSegIdToIndex(doc, onlyId, segments);
+    }
+  }
+
+  // 4. First right-click fallback when content.js was injected on-demand after the contextmenu event:
+  //    try selection caret, contextHint (selectionText / linkUrl), deepest :hover, then visible viewport.
+  const win = doc.defaultView;
+  const viewportHeight = win?.innerHeight ?? 0;
+
+  const sel = win?.getSelection?.();
+  if (sel && sel.rangeCount > 0) {
+    const anchorNode = sel.anchorNode ?? sel.focusNode;
+    const anchorEl =
+      anchorNode && anchorNode.nodeType === Node.ELEMENT_NODE
+        ? (anchorNode as Element)
+        : anchorNode?.parentElement ?? null;
+    const selSegId = anchorEl?.closest("[data-seg-id]")?.getAttribute("data-seg-id");
+    if (selSegId) return resolveSegIdToIndex(doc, selSegId, segments);
+  }
+
+  const hintText = normalizeWhitespace(options?.contextHint?.selectionText ?? "");
+  if (hintText && segments && segments.length > 0) {
+    const matches = segments
+      .map((seg, idx) => ({ seg, idx }))
+      .filter(({ seg }) => seg.plain_text.includes(hintText));
+    if (matches.length > 0) {
+      if (viewportHeight > 0) {
+        for (const match of matches) {
+          const el = doc.querySelector(
+            `[data-seg-id="${match.seg.segment_id}"], [data-seg-ids~="${match.seg.segment_id}"]`,
+          );
+          if (el && typeof el.getBoundingClientRect === "function") {
+            if (isRectVisibleInViewport(el.getBoundingClientRect(), viewportHeight)) {
+              return match.idx;
+            }
+          }
+        }
+      }
+      return matches[0].idx;
+    }
+  }
+
+  const hintLink = options?.contextHint?.linkUrl?.trim();
+  if (hintLink) {
+    const links = Array.from(doc.querySelectorAll("a[href]")).filter(
+      (a) => (a as HTMLAnchorElement).href === hintLink || a.getAttribute("href") === hintLink,
+    );
+    let firstSegId: string | null = null;
+    for (const link of links) {
+      const segEl = link.closest("[data-seg-id]");
+      const segId = segEl?.getAttribute("data-seg-id") ?? null;
+      if (!segId) continue;
+      if (!firstSegId) firstSegId = segId;
+      if (
+        viewportHeight > 0 &&
+        typeof link.getBoundingClientRect === "function" &&
+        isRectVisibleInViewport(link.getBoundingClientRect(), viewportHeight)
+      ) {
+        return resolveSegIdToIndex(doc, segId, segments);
+      }
+    }
+    if (firstSegId) return resolveSegIdToIndex(doc, firstSegId, segments);
+  }
+
+  try {
+    const hovered = Array.from(doc.querySelectorAll(":hover")).reverse();
+    for (const el of hovered) {
+      if (el.closest("#domvox-shadow-host")) continue;
+      const segEl = el.closest("[data-seg-id]");
+      const segId = segEl?.getAttribute("data-seg-id");
+      if (!segId) continue;
+      if (
+        viewportHeight > 0 &&
+        segEl &&
+        typeof segEl.getBoundingClientRect === "function" &&
+        !isRectVisibleInViewport(segEl.getBoundingClientRect(), viewportHeight)
+      ) {
+        continue;
+      }
+      return resolveSegIdToIndex(doc, segId, segments);
+    }
+  } catch {
+    // Ignore :hover selector issues in synthetic DOMs.
+  }
+
+  const visibleEl = findTopmostVisibleTaggedElement(doc);
+  const visibleId = visibleEl?.getAttribute("data-seg-id");
+  if (visibleId) {
+    return resolveSegIdToIndex(doc, visibleId, segments);
+  }
+
+  // Final synthetic-DOM fallback when targetEl wraps multiple segments with no layout rects.
+  if (targetEl) {
+    const insideId = targetEl.querySelector("[data-seg-id]")?.getAttribute("data-seg-id");
+    if (insideId) return resolveSegIdToIndex(doc, insideId, segments);
+  }
+
+  return 0;
 }
 
 export function highlightPageSegment(

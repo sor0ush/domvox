@@ -523,7 +523,12 @@ export function clampDenoisingSteps(steps: number): number {
 }
 
 export function clampSpeed(speed: number): number {
-  if (!Number.isFinite(speed)) return 1.05;
+  if (!Number.isFinite(speed)) return 1;
+  return Math.max(0.5, Math.min(2, Math.round(speed * 100) / 100));
+}
+
+export function clampSupertonicSpeed(speed: number): number {
+  if (!Number.isFinite(speed)) return 1;
   return Math.max(0.7, Math.min(1.5, Math.round(speed * 100) / 100));
 }
 

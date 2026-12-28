@@ -2,6 +2,7 @@ import {
   createIdleSnapshot,
   type BackgroundRequest,
   type ContentScriptRequest,
+  type ContextClickHint,
   type ExtractRequestMode,
   type ExtractedDocument,
   type OffscreenCommand,
@@ -152,6 +153,7 @@ async function relaySnapshotToTab(snapshot: PlaybackSnapshot): Promise<void> {
 async function startReadFromTab(
   targetTabId: number | undefined,
   mode: ExtractRequestMode,
+  contextHint?: ContextClickHint,
 ): Promise<PlaybackSnapshot> {
   let tab: chrome.tabs.Tab | undefined;
   if (targetTabId !== undefined) {
@@ -188,6 +190,7 @@ async function startReadFromTab(
     type: "DOMVOX_EXTRACT",
     mode,
     readingMode: settings.readingMode,
+    contextHint,
   });
   if (!extractRes || !extractRes.ok || !extractRes.doc) {
     throw new Error(
@@ -294,7 +297,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "domvox-read-selection") mode = "selection";
   else if (info.menuItemId === "domvox-read-from-here") mode = "from_here";
   else if (info.menuItemId === "domvox-read-element") mode = "element";
-  void startReadFromTab(tab.id, mode).catch((err) => {
+  const contextHint: ContextClickHint | undefined =
+    info.selectionText || info.linkUrl
+      ? { selectionText: info.selectionText, linkUrl: info.linkUrl }
+      : undefined;
+  void startReadFromTab(tab.id, mode, contextHint).catch((err) => {
     latestSnapshot = {
       ...latestSnapshot,
       errorMessage: err instanceof Error ? err.message : String(err),

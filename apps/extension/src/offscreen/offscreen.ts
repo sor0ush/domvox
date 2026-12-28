@@ -347,6 +347,7 @@ function applySettings(next: ExtensionSettings): void {
   const prevEngine = settings.ttsEngineId;
   const prevModel = settings.studentModelId;
   const prevMode = settings.readingMode;
+  const prevSpeed = settings.speed;
   settings = next;
   if (next.ttsEngineId !== prevEngine) {
     ttsManager.setEngine(next.ttsEngineId);
@@ -357,6 +358,9 @@ function applySettings(next: ExtensionSettings): void {
     studentManager.setModelId(next.studentModelId);
   } else if (next.readingMode !== prevMode) {
     rewrittenBySegId.clear();
+  }
+  if (next.speed !== prevSpeed) {
+    player.applyLivePlaybackRate();
   }
 }
 

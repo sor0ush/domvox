@@ -7,7 +7,7 @@ import {
   SUPERTONIC_VOICES,
   chunkTextForTts,
   clampDenoisingSteps,
-  clampSpeed,
+  clampSupertonicSpeed,
   encodeSupertonic3Text,
   getMaxChunkCharsForLanguage,
   getModelAssetUrl,
@@ -489,7 +489,7 @@ class Supertonic3WorkerAdapter implements TtsEngineAdapter {
 
     const style = await this.getVoiceStyle(voice);
     const numInferenceSteps = clampDenoisingSteps(params.steps);
-    const speed = clampSpeed(params.speed);
+    const speed = clampSupertonicSpeed(params.speed);
 
     const pcmChunks: Float32Array[] = [];
     for (const chunk of chunks) {

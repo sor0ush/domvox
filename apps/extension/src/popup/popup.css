@@ -292,6 +292,10 @@ h1 {
   gap: 8px;
 }
 
+.grid-2.speed-row {
+  grid-template-columns: 96px 1fr;
+}
+
 label {
   display: flex;
   flex-direction: column;
@@ -309,6 +313,35 @@ input[type="text"] {
   border-radius: 6px;
   padding: 5px 6px;
   font-size: 12px;
+}
+
+.speed-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.speed-control input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+
+.speed-control input[type="number"] {
+  width: 54px;
+  padding: 4px 5px;
+  text-align: center;
+}
+
+.speed-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  color: #64748b;
+  padding-right: 60px;
+  margin-top: -1px;
 }
 
 .checkbox-row {

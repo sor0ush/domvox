@@ -1,4 +1,5 @@
 import type { BlockKind } from "../../../../contracts/schema.ts";
+import { NEUTTS_ENGINE_ID, clampSpeed, clampSupertonicSpeed } from "../tts/adapter.ts";
 import type { TtsManager, TtsSettings } from "../tts/ttsManager.ts";
 import { computeLookaheadIndices } from "../tts/ttsManager.ts";
 import { computeInterSegmentPauseMs, encodeWav16BitMono } from "./wavEncoder.ts";
@@ -37,8 +38,61 @@ export class PlaybackQueueController {
   private activeIndex = -1;
   private pausedOffsetSec = 0;
   private segmentStartedAtCtxTime = 0;
+  private activePlaybackRate = 1;
   private playRunId = 0;
   private listenedMsBySegId = new Map<string, number>();
+
+  private getEffectivePlaybackRate(): number {
+    const settings = this.callbacks.getSettings();
+    const target = clampSpeed(settings.speed);
+    const engineId = settings.engineId ?? NEUTTS_ENGINE_ID;
+    if (engineId === NEUTTS_ENGINE_ID) {
+      return target;
+    }
+    const synthRate = clampSupertonicSpeed(target);
+    return Math.max(0.5, Math.min(2, target / synthRate));
+  }
+
+  applyLivePlaybackRate(): void {
+    const nextRate = this.getEffectivePlaybackRate();
+    if (this.activeAudioEl) {
+      this.activeAudioEl.playbackRate = nextRate;
+      this.activePlaybackRate = nextRate;
+      return;
+    }
+    if (this.activeSource && this.audioCtx) {
+      const elapsed =
+        this.state === "playing"
+          ? Math.max(0, this.audioCtx.currentTime - this.segmentStartedAtCtxTime)
+          : 0;
+      const offsetSec = this.pausedOffsetSec + elapsed * this.activePlaybackRate;
+      // Switch smoothly to pitch-preserved HTMLAudioElement if leaving 1x speed.
+      if (
+        this.state === "playing" &&
+        this.activeEntry &&
+        Math.abs(nextRate - 1) > 0.005 &&
+        typeof Audio !== "undefined"
+      ) {
+        const runId = ++this.playRunId;
+        this.teardownSource(true);
+        this.pausedOffsetSec = offsetSec;
+        void this.startHtmlAudioFallback(
+          this.activeIndex,
+          this.activeEntry.pcm,
+          this.activeEntry.sampleRate,
+          offsetSec,
+          runId,
+        );
+        return;
+      }
+      if (this.state === "playing") {
+        this.pausedOffsetSec = offsetSec;
+        this.segmentStartedAtCtxTime = this.audioCtx.currentTime;
+      }
+      this.activePlaybackRate = nextRate;
+      this.activeSource.playbackRate.setValueAtTime(nextRate, this.audioCtx.currentTime);
+    }
+  }
 
   constructor(ttsManager: TtsManager, callbacks: PlaybackControllerCallbacks) {
     this.ttsManager = ttsManager;
@@ -185,7 +239,10 @@ export class PlaybackQueueController {
         const ctx = this.ensureAudioContext();
         const isRunning = await this.resumeContextWithTimeout(ctx);
         if (runId !== this.playRunId) return;
-        if (isRunning && this.activeBuffer) {
+        const playbackRate = this.getEffectivePlaybackRate();
+        const useHtmlPitchPreserved =
+          Math.abs(playbackRate - 1) > 0.005 && typeof Audio !== "undefined";
+        if (isRunning && this.activeBuffer && !useHtmlPitchPreserved) {
           this.startBufferSource(this.activeIndex, this.activeBuffer, this.pausedOffsetSec, runId);
         } else if (this.activeEntry) {
           await this.startHtmlAudioFallback(
@@ -237,7 +294,10 @@ export class PlaybackQueueController {
       language: settings.language,
       voice: settings.voice,
       steps: settings.steps,
-      speed: settings.speed,
+      speed:
+        (settings.engineId ?? NEUTTS_ENGINE_ID) === NEUTTS_ENGINE_ID
+          ? 1
+          : clampSupertonicSpeed(settings.speed),
     };
 
     const prefetchAllowed = (list: readonly PlaybackQueueItem[]): void => {
@@ -288,7 +348,13 @@ export class PlaybackQueueController {
       // Ensure look-ahead stays primed right as playback begins.
       prefetchAllowed(this.callbacks.getItems());
 
-      if (isRunning) {
+      const playbackRate = this.getEffectivePlaybackRate();
+      // For pitch-preserved time-stretching (speed !== 1), prefer HTMLAudioElement
+      // whose preservesPitch keeps voice pitch natural across 0.5x–2x.
+      const useHtmlPitchPreserved =
+        Math.abs(playbackRate - 1) > 0.005 && typeof Audio !== "undefined";
+
+      if (isRunning && !useHtmlPitchPreserved) {
         const audioBuffer = ctx.createBuffer(1, entry.pcm.length, entry.sampleRate);
         const copy = new Float32Array(entry.pcm);
         audioBuffer.copyToChannel(copy, 0);
@@ -315,11 +381,14 @@ export class PlaybackQueueController {
   ): void {
     const ctx = this.ensureAudioContext();
     const safeOffset = Math.max(0, Math.min(offsetSec, Math.max(0, buffer.duration - 0.01)));
+    const rate = this.getEffectivePlaybackRate();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = rate;
     source.connect(ctx.destination);
 
     this.activeSource = source;
+    this.activePlaybackRate = rate;
     this.segmentStartedAtCtxTime = ctx.currentTime;
     this.setState("playing");
 
@@ -346,14 +415,20 @@ export class PlaybackQueueController {
     const wavBytes = encodeWav16BitMono(pcm, sampleRate);
     const blob = new Blob([wavBytes], { type: "audio/wav" });
     const url = URL.createObjectURL(blob);
+    const rate = this.getEffectivePlaybackRate();
     const audioEl = new Audio(url);
     audioEl.preload = "auto";
+    audioEl.playbackRate = rate;
+    if ("preservesPitch" in audioEl) {
+      (audioEl as HTMLAudioElement & { preservesPitch: boolean }).preservesPitch = true;
+    }
     if (offsetSec > 0) {
       audioEl.currentTime = offsetSec;
     }
 
     this.activeAudioEl = audioEl;
     this.activeAudioUrl = url;
+    this.activePlaybackRate = rate;
 
     audioEl.onended = () => {
       if (runId !== this.playRunId) return;
@@ -420,7 +495,7 @@ export class PlaybackQueueController {
   pause(): void {
     if (this.state === "playing" && this.audioCtx && this.activeSource) {
       const elapsed = Math.max(0, this.audioCtx.currentTime - this.segmentStartedAtCtxTime);
-      this.pausedOffsetSec += elapsed;
+      this.pausedOffsetSec += elapsed * this.activePlaybackRate;
       this.playRunId += 1;
       this.teardownSource(true);
       this.setState("paused");
@@ -456,7 +531,8 @@ export class PlaybackQueueController {
     let currentOffsetSec = this.pausedOffsetSec;
     if (this.state === "playing" && this.audioCtx && this.activeSource) {
       currentOffsetSec =
-        this.pausedOffsetSec + Math.max(0, this.audioCtx.currentTime - this.segmentStartedAtCtxTime);
+        this.pausedOffsetSec +
+        Math.max(0, this.audioCtx.currentTime - this.segmentStartedAtCtxTime) * this.activePlaybackRate;
     } else if (this.activeAudioEl && Number.isFinite(this.activeAudioEl.currentTime)) {
       currentOffsetSec = Math.max(0, this.activeAudioEl.currentTime);
     }
@@ -472,7 +548,10 @@ export class PlaybackQueueController {
       const runId = ++this.playRunId;
       this.teardownSource(true);
       this.pausedOffsetSec = targetSec;
-      if (this.activeBuffer && this.audioCtx && this.audioCtx.state === "running") {
+      const playbackRate = this.getEffectivePlaybackRate();
+      const useHtmlPitchPreserved =
+        Math.abs(playbackRate - 1) > 0.005 && typeof Audio !== "undefined";
+      if (this.activeBuffer && this.audioCtx && this.audioCtx.state === "running" && !useHtmlPitchPreserved) {
         this.startBufferSource(this.activeIndex, this.activeBuffer, targetSec, runId);
       } else if (this.activeEntry) {
         void this.startHtmlAudioFallback(

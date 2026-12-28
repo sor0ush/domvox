@@ -4,7 +4,7 @@ export const PARSER_VERSION = "dom-walker-v1";
 export const PROMPT_URI = "prompts:/domvox-baseline-js/1";
 export const MODEL_ARTIFACT_ID = "naive-js-baseline-v1";
 
-const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "META", "LINK", "NAV"]);
+const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "META", "LINK", "NAV", "BUTTON"]);
 const FOOTNOTE_SUP_RE = /^(?:\[\d{1,3}\]|\d{1,3}|\[edit\])$/i;
 const INLINE_CITATION_RE = /\s*(?:\[\d{1,3}\]|\[\s*edit\s*\])/gi;
 const BARE_URL_RE = /\bhttps?:\/\/[^\s<>()]+/gi;
@@ -447,9 +447,10 @@ export function tableElementToSpoken(
 
 function codeElementToSpoken(el: Element, mode: ReadingMode): string {
   const codeEl = el.tagName.toUpperCase() === "CODE" ? el : el.querySelector("code");
-  const className = codeEl?.getAttribute("class") ?? "";
-  const langMatch = className.match(/language-([a-z0-9_+-]+)/i);
-  const language = langMatch ? langMatch[1] : "code";
+  const className = `${codeEl?.getAttribute("class") ?? ""} ${el.getAttribute("class") ?? ""}`.trim();
+  const langMatch = className.match(/(?:language|lang)-([a-z0-9_+-]+)/i);
+  const language = langMatch ? langMatch[1] : null;
+  const label = language ? `${language} code block` : "Code block";
   const raw = (codeEl?.textContent ?? el.textContent ?? "").replace(/\r\n/g, "\n").trim();
   const lines = raw
     .split("\n")
@@ -457,14 +458,15 @@ function codeElementToSpoken(el: Element, mode: ReadingMode): string {
     .filter((line) => line.length > 0);
 
   if (lines.length === 0) {
-    return `Empty ${language} code block.`;
+    return language ? `Empty ${language} code block.` : "Empty code block.";
   }
   if (mode === "summary") {
+    const lineUnit = lines.length === 1 ? "line" : "lines";
     return normalizeWhitespace(
-      `${language} code block with ${lines.length} lines, starting with: ${lines[0]}.`,
+      `${label} with ${lines.length} ${lineUnit}, starting with: ${lines[0]}.`,
     );
   }
-  return normalizeWhitespace(`${language} code block. ${lines.join(" ; ")}`);
+  return normalizeWhitespace(`${label}. ${lines.join(" ; ")}`);
 }
 
 function listElementToSpoken(el: Element, mode: ReadingMode): string {

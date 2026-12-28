@@ -2,6 +2,7 @@ import type { ReadingMode } from "../../../../contracts/schema.ts";
 import type {
   BackgroundRequest,
   ContentScriptRequest,
+  ContextClickHint,
   ExtractRequestMode,
   ExtractedDocument,
   PlaybackSnapshot,
@@ -52,7 +53,50 @@ if (!window.__domvoxContentLoaded) {
   window.__domvoxContentLoaded = true;
 
   let lastContextElement: Element | null = null;
+  let lastContextPoint: { x: number; y: number } | null = null;
   let sessionActive = false;
+
+  function toElement(target: EventTarget | null): Element | null {
+    if (target instanceof Element) return target;
+    if (target instanceof Node) return target.parentElement;
+    return null;
+  }
+
+  function recordContextEvent(event: MouseEvent): void {
+    const el = toElement(event.target);
+    if (el && !el.closest("#domvox-shadow-host")) {
+      lastContextElement = el;
+      lastContextPoint = { x: event.clientX, y: event.clientY };
+    }
+  }
+
+  function resolveFallbackElement(contextHint?: ContextClickHint): Element | null {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      const node = sel.anchorNode ?? sel.focusNode;
+      const el = toElement(node);
+      if (el && !el.closest("#domvox-shadow-host")) return el;
+    }
+    if (contextHint?.linkUrl) {
+      const match = Array.from(document.querySelectorAll("a[href]")).find(
+        (a) =>
+          (a as HTMLAnchorElement).href === contextHint.linkUrl ||
+          a.getAttribute("href") === contextHint.linkUrl,
+      );
+      if (match) return match;
+    }
+    try {
+      const hovered = Array.from(document.querySelectorAll(":hover")).reverse();
+      for (const el of hovered) {
+        if (!el.closest("#domvox-shadow-host") && el !== document.documentElement && el !== document.body) {
+          return el;
+        }
+      }
+    } catch {
+      // Ignore :hover errors.
+    }
+    return null;
+  }
 
   const overlay = new FloatingPlayerOverlay({
     onPlayPause: () => sendBackgroundAction({ type: "DOMVOX_CONTENT_ACTION", action: "play_pause" }),
@@ -76,7 +120,17 @@ if (!window.__domvoxContentLoaded) {
   document.addEventListener(
     "contextmenu",
     (event) => {
-      lastContextElement = event.target instanceof Element ? event.target : null;
+      recordContextEvent(event);
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "mousedown",
+    (event) => {
+      if (event.button === 2) {
+        recordContextEvent(event);
+      }
     },
     true,
   );
@@ -107,7 +161,11 @@ if (!window.__domvoxContentLoaded) {
     }
   });
 
-  function extractDocument(mode: ExtractRequestMode, readingMode: ReadingMode): ExtractedDocument {
+  function extractDocument(
+    mode: ExtractRequestMode,
+    readingMode: ReadingMode,
+    contextHint?: ContextClickHint,
+  ): ExtractedDocument {
     const url = window.location.href;
     const docId = makeDocId(url);
     const title = document.title || url;
@@ -151,22 +209,25 @@ if (!window.__domvoxContentLoaded) {
     }
 
     // 3. Single-element right-click extraction.
-    if (mode === "element" && lastContextElement) {
-      const single = extractSingleElementSegment(document, lastContextElement, docId, readingMode);
-      if (single && single.segments.length > 0) {
-        return {
-          docId,
-          title: single.documentTitle ?? title,
-          url,
-          sourceMode: "element",
-          segments: single.segments,
-          baselineSpokenBySegId: single.baselineSpokenBySegId,
-          startIndex: 0,
-          stats: {
-            filteredNoiseNodes: 0,
-            structuredBlocks: single.structuredBlocks,
-          },
-        };
+    if (mode === "element") {
+      const target = lastContextElement ?? resolveFallbackElement(contextHint);
+      if (target) {
+        const single = extractSingleElementSegment(document, target, docId, readingMode);
+        if (single && single.segments.length > 0) {
+          return {
+            docId,
+            title: single.documentTitle ?? title,
+            url,
+            sourceMode: "element",
+            segments: single.segments,
+            baselineSpokenBySegId: single.baselineSpokenBySegId,
+            startIndex: 0,
+            stats: {
+              filteredNoiseNodes: 0,
+              structuredBlocks: single.structuredBlocks,
+            },
+          };
+        }
       }
     }
 
@@ -209,7 +270,12 @@ if (!window.__domvoxContentLoaded) {
     // 6. Standard messy real-world HTML article extraction.
     const walked = walkRealWebDocument(document, docId, readingMode);
     const startIndex =
-      mode === "from_here" ? findSegmentIndexForElement(document, lastContextElement) : 0;
+      mode === "from_here"
+        ? findSegmentIndexForElement(document, lastContextElement, walked.segments, {
+            point: lastContextPoint,
+            contextHint,
+          })
+        : 0;
 
     return {
       docId,
@@ -242,7 +308,7 @@ if (!window.__domvoxContentLoaded) {
 
     if (message.type === "DOMVOX_EXTRACT") {
       try {
-        const doc = extractDocument(message.mode, message.readingMode);
+        const doc = extractDocument(message.mode, message.readingMode, message.contextHint);
         if (doc.segments.length > 0) {
           sessionActive = true;
         }

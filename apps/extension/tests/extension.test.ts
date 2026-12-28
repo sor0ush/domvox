@@ -18,6 +18,12 @@ import {
   extractSingleElementSegment,
 } from "../src/content/selectionExtractor.ts";
 import { groupPdfPagesToBlocks, pdfBlocksToSegments } from "../src/reader/pdfExtractor.ts";
+import {
+  SPEED_SNAP_STOPS,
+  clampExtensionSpeed,
+  findNearestSpeedStopIndex,
+  normalizeSettings,
+} from "../src/shared/settings.ts";
 
 function makeDoc(html: string, url = "https://example.com/article"): { window: Window; document: Document } {
   const win = new Window({ url });
@@ -315,6 +321,176 @@ describe("Selection and single-element extraction", () => {
     expect(single!.segments[0].surrounding_context.preceding_text).toBe("Context before table.");
     expect(single!.segments[0].surrounding_context.following_text).toBe("Context after table.");
     expect(single!.segments[0].surrounding_context.heading_path).toEqual(["Metrics"]);
+  });
+
+  test("multi-block selection stays aligned after long earlier paragraphs split into multiple segments", () => {
+    const longPara =
+      "Sentence one introduces the methodology in full detail for an article that has many sections. " +
+      "Sentence two expands on how the baseline benchmark behaves across runs and hardware setups. " +
+      "Sentence three explains why variance matters across repeated evaluations. " +
+      "Sentence four adds enough extra characters to force the prose splitter into multiple streaming segments.";
+    const html = `
+      <html><head><title>Long Doc Selection</title></head><body>
+        <article>
+          <p id="long1">${longPara}</p>
+          <p id="long2">${longPara}</p>
+          <p id="intro">Running the base model in your job avoids that in three ways:</p>
+          <ul id="target-list">
+            <li>Both models see the same problems and GPU.</li>
+            <li>Each problem is compared with itself.</li>
+          </ul>
+          <p id="unrelated">Completely unrelated later paragraph that must never be spoken.</p>
+        </article>
+      </body></html>
+    `;
+    const { window: win, document: doc } = makeDoc(html);
+    const intro = doc.getElementById("intro")!;
+    const ul = doc.getElementById("target-list")!;
+    const range = doc.createRange();
+    range.setStart(intro, 0);
+    range.setEnd(ul, ul.childNodes.length);
+    const sel = win.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    const extracted = withHappyDomGlobals(win, () =>
+      extractSelectionSegments(doc, sel as unknown as Selection, "long-sel", "detailed"),
+    );
+    expect(extracted).not.toBeNull();
+    const joined = extracted!.segments.map((s) => s.plain_text).join(" || ");
+    expect(joined).toContain("Running the base model in your job avoids that in three ways:");
+    expect(joined).toContain("Both models see the same problems and GPU.");
+    expect(joined).not.toContain("Sentence one introduces");
+    expect(joined).not.toContain("Completely unrelated later paragraph");
+
+    // Also verify findSegmentIndexForElement aligns with walked.segments after split paragraphs.
+    const walked = withHappyDomGlobals(win, () => walkRealWebDocument(doc, "long-sel", "detailed"));
+    const idx = findSegmentIndexForElement(doc, doc.getElementById("intro"), walked.segments);
+    expect(walked.segments[idx].plain_text).toBe(
+      "Running the base model in your job avoids that in three ways:",
+    );
+  });
+
+  test("skips button-only copy chrome inside article and detects language class on <pre>", () => {
+    const html = `
+      <html><body>
+        <article>
+          <div><button><span>Copy page</span></button></div>
+          <p>Run the command below:</p>
+          <div class="code-block">
+            <div class="copy-wrap"><button>Copied</button></div>
+            <pre class="language-bash">hf jobs uv run --flavor l4x1</pre>
+          </div>
+        </article>
+      </body></html>
+    `;
+    const { window: win, document: doc } = makeDoc(html);
+    const walked = withHappyDomGlobals(win, () => walkRealWebDocument(doc, "code-doc", "summary"));
+    const joined = walked.segments.map((s) => s.plain_text).join(" || ");
+    expect(joined).not.toContain("Copy page");
+    expect(joined).not.toContain("Copied");
+    const codeSeg = walked.segments.find((s) => s.kind === "code");
+    expect(codeSeg).toBeDefined();
+    expect(walked.baselineSpokenBySegId[codeSeg!.segment_id]).toBe(
+      "bash code block with 1 line, starting with: hf jobs uv run --flavor l4x1.",
+    );
+  });
+
+  test("clamps speed across 0.5x–2x and maps nearest snap stop while preserving custom edit overrides", () => {
+    expect(SPEED_SNAP_STOPS).toEqual([0.5, 0.75, 1, 1.25, 1.5, 2]);
+    expect(clampExtensionSpeed(0.1)).toBe(0.5);
+    expect(clampExtensionSpeed(3.0)).toBe(2);
+    expect(clampExtensionSpeed(1.37)).toBe(1.37);
+    expect(findNearestSpeedStopIndex(0.5)).toBe(0);
+    expect(findNearestSpeedStopIndex(1)).toBe(2);
+    expect(findNearestSpeedStopIndex(1.35)).toBe(3);
+    expect(findNearestSpeedStopIndex(1.85)).toBe(5);
+    expect(normalizeSettings({ speed: 1.73 }).speed).toBe(1.73);
+    expect(normalizeSettings({ speed: 0.5 }).speed).toBe(0.5);
+    expect(normalizeSettings({ speed: 2 }).speed).toBe(2);
+  });
+
+  test("classifies arXiv ltx_equation tables and Wikipedia display math inside <p> as math blocks", () => {
+    const html = `
+      <html><head><title>Math Extraction</title></head><body>
+        <article>
+          <p>By definition, conditional probability gives:</p>
+          <p>We write <math class="mwe-math-element mwe-math-element-block" display="block"><mi>P</mi><mo>(</mo><mi>A</mi><mo>|</mo><mi>B</mi><mo>)</mo><mo>=</mo><mfrac><mrow><mi>P</mi><mo>(</mo><mi>B</mi><mo>|</mo><mi>A</mi><mo>)</mo><mi>P</mi><mo>(</mo><mi>A</mi><mo>)</mo></mrow><mrow><mi>P</mi><mo>(</mo><mi>B</mi><mo>)</mo></mrow></mfrac></math> for non-zero denominator.</p>
+          <table id="S3.E1" class="ltx_equation ltx_eqn_table">
+            <tbody><tr><td><math display="block"><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></math></td><td>(1)</td></tr></tbody>
+          </table>
+        </article>
+      </body></html>
+    `;
+    const { window: win, document: doc } = makeDoc(html);
+    const walked = withHappyDomGlobals(win, () => walkRealWebDocument(doc, "math-doc", "detailed"));
+    const mathSegs = walked.segments.filter((s) => s.kind === "math");
+    expect(mathSegs.length).toBe(2);
+    expect(walked.structuredBlocks).toBe(2);
+    expect(mathSegs[0].raw_html).toContain("<math");
+    expect(mathSegs[1].raw_html).toContain("<math");
+    expect(mathSegs[1].raw_html).not.toContain("<table");
+    const proseTexts = walked.segments.filter((s) => s.kind === "prose").map((s) => s.plain_text);
+    expect(proseTexts.some((t) => t.includes("We write"))).toBe(true);
+    expect(proseTexts.some((t) => t.includes("for non-zero denominator"))).toBe(true);
+  });
+
+  test("findSegmentIndexForElement resolves margin clicks via coordinates and first-click viewport/hint fallbacks", () => {
+    const html = `
+      <html><head><title>From Here Test</title></head><body>
+        <article id="art">
+          <p id="p1">First paragraph at the very top of the document.</p>
+          <p id="p2">Second paragraph with a <a href="https://example.com/guide">guide link</a> inside.</p>
+          <p id="p3">Third paragraph sitting lower in the scrolled viewport.</p>
+          <p id="p4">Fourth paragraph below the third one.</p>
+        </article>
+      </body></html>
+    `;
+    const { window: win, document: doc } = makeDoc(html);
+    const walked = withHappyDomGlobals(win, () => walkRealWebDocument(doc, "fh-doc", "detailed"));
+    expect(walked.segments.length).toBe(4);
+
+    // Mock bounding rects as if user scrolled so p3 is near the top of the viewport.
+    const rects: Record<string, DOMRect> = {
+      p1: { top: -400, bottom: -320, left: 40, right: 640, width: 600, height: 80, x: 40, y: -400, toJSON: () => ({}) },
+      p2: { top: -220, bottom: -140, left: 40, right: 640, width: 600, height: 80, x: 40, y: -220, toJSON: () => ({}) },
+      p3: { top: 60, bottom: 140, left: 40, right: 640, width: 600, height: 80, x: 40, y: 60, toJSON: () => ({}) },
+      p4: { top: 180, bottom: 260, left: 40, right: 640, width: 600, height: 80, x: 40, y: 180, toJSON: () => ({}) },
+    };
+    for (const [id, rect] of Object.entries(rects)) {
+      const el = doc.getElementById(id)!;
+      el.getBoundingClientRect = () => rect;
+    }
+    Object.defineProperty(win, "innerHeight", { value: 700, configurable: true });
+
+    // 1. Margin click on <article> at y=200 must resolve to p4 (index 3), NOT p1 (index 0).
+    const art = doc.getElementById("art")!;
+    const marginIdx = withHappyDomGlobals(win, () =>
+      findSegmentIndexForElement(doc, art, walked.segments, { point: { x: 10, y: 200 } }),
+    );
+    expect(marginIdx).toBe(3);
+
+    // 2. First right-click before injection with linkUrl hint resolves to p2 (index 1).
+    const linkIdx = withHappyDomGlobals(win, () =>
+      findSegmentIndexForElement(doc, null, walked.segments, {
+        contextHint: { linkUrl: "https://example.com/guide" },
+      }),
+    );
+    expect(linkIdx).toBe(1);
+
+    // 3. First right-click before injection with selectionText hint resolves to p4 (index 3).
+    const selHintIdx = withHappyDomGlobals(win, () =>
+      findSegmentIndexForElement(doc, null, walked.segments, {
+        contextHint: { selectionText: "below the third one" },
+      }),
+    );
+    expect(selHintIdx).toBe(3);
+
+    // 4. First right-click before injection with no hint falls back to topmost visible block p3 (index 2), NOT top of page.
+    const viewportIdx = withHappyDomGlobals(win, () =>
+      findSegmentIndexForElement(doc, null, walked.segments),
+    );
+    expect(viewportIdx).toBe(2);
   });
 });
 

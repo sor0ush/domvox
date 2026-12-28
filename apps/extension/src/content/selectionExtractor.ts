@@ -195,12 +195,23 @@ export function extractSelectionSegments(
 
   // Case 2: Multi-block selection spanning paragraphs, tables, and/or math.
   const fullWalk = walkRealWebDocument(doc, docId, readingMode, { rootOverride: doc.body });
-  const taggedEls = Array.from(doc.querySelectorAll("[data-seg-id]"));
-  const intersecting: Array<{ seg: SegmentBlock; el: Element }> = [];
+  const elBySegId = new Map<string, Element>();
+  for (const el of Array.from(doc.querySelectorAll("[data-seg-id], [data-seg-ids]"))) {
+    const primaryId = el.getAttribute("data-seg-id");
+    if (primaryId) elBySegId.set(primaryId, el);
+    const idsAttr = el.getAttribute("data-seg-ids");
+    if (idsAttr) {
+      for (const id of idsAttr.split(/\s+/).filter(Boolean)) {
+        elBySegId.set(id, el);
+      }
+    }
+  }
 
-  for (let i = 0; i < fullWalk.segments.length; i += 1) {
-    const seg = fullWalk.segments[i];
-    const el = taggedEls[i];
+  const intersecting: Array<{ seg: SegmentBlock; el: Element }> = [];
+  const seenSplitEls = new Set<Element>();
+
+  for (const seg of fullWalk.segments) {
+    const el = elBySegId.get(seg.segment_id);
     if (!el) continue;
     let hits = false;
     try {
@@ -208,9 +219,27 @@ export function extractSelectionSegments(
     } catch {
       hits = false;
     }
-    if (hits) {
-      intersecting.push({ seg, el });
+    if (!hits) continue;
+
+    // A long prose element can own multiple split segments via data-seg-ids;
+    // collect one full block entry per intersecting DOM element so edge clipping works cleanly.
+    const multiIds = (el.getAttribute("data-seg-ids") ?? "").trim().split(/\s+/).filter(Boolean);
+    if (multiIds.length > 1) {
+      if (seenSplitEls.has(el)) continue;
+      seenSplitEls.add(el);
+      const fullPlain = extractCleanElementText(el);
+      intersecting.push({
+        seg: {
+          ...seg,
+          plain_text: fullPlain || seg.plain_text,
+          char_count: (fullPlain || seg.plain_text).length,
+        },
+        el,
+      });
+      continue;
     }
+
+    intersecting.push({ seg, el });
   }
 
   if (intersecting.length === 0) {
@@ -255,8 +284,7 @@ export function extractSelectionSegments(
 
   for (let i = 0; i < intersecting.length; i += 1) {
     const { seg: orig, el } = intersecting[i];
-    const segId = `seg-${String(i + 1).padStart(3, "0")}`;
-    el.setAttribute("data-seg-id", segId);
+    const segId = `seg-${String(segments.length + 1).padStart(3, "0")}`;
 
     const isEdge = i === 0 || i === intersecting.length - 1;
     const isTextOnly = orig.kind === "prose" || orig.kind === "heading" || orig.kind === "caption";
@@ -265,6 +293,8 @@ export function extractSelectionSegments(
       if (!clipped) continue;
       if (clipped.length < orig.plain_text.length * 0.95) {
         const cleanClipped = stripArticleNoise(normalizeTtsText(clipped));
+        el.setAttribute("data-seg-id", segId);
+        el.setAttribute("data-seg-ids", segId);
         segments.push({
           ...orig,
           segment_id: segId,
@@ -279,6 +309,8 @@ export function extractSelectionSegments(
       }
     }
 
+    el.setAttribute("data-seg-id", segId);
+    el.setAttribute("data-seg-ids", segId);
     if (orig.kind === "table" || orig.kind === "math") {
       structuredBlocks += 1;
     }
@@ -289,8 +321,10 @@ export function extractSelectionSegments(
     };
     segments.push(nextSeg);
     baselineSpokenBySegId[segId] =
-      fullWalk.baselineSpokenBySegId[orig.segment_id] ??
-      generateBaselineSpokenText(nextSeg, el, readingMode);
+      (el.getAttribute("data-seg-ids") === segId && orig.kind === "prose" && orig.plain_text.length > 260)
+        ? generateBaselineSpokenText(nextSeg, el, readingMode)
+        : (fullWalk.baselineSpokenBySegId[orig.segment_id] ??
+            generateBaselineSpokenText(nextSeg, el, readingMode));
   }
 
   return segments.length > 0

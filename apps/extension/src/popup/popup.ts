@@ -15,7 +15,14 @@ import type {
   PlaybackSnapshot,
   TabInspectionInfo,
 } from "../shared/protocol.ts";
-import { createDefaultSettings, loadSettings, saveSettings } from "../shared/settings.ts";
+import {
+  SPEED_SNAP_STOPS,
+  clampExtensionSpeed,
+  createDefaultSettings,
+  findNearestSpeedStopIndex,
+  loadSettings,
+  saveSettings,
+} from "../shared/settings.ts";
 
 const SOURCE_LABELS: Record<PlaybackSnapshot["activeRewriteSource"], string> = {
   student_onnx: "Student ONNX",
@@ -54,8 +61,8 @@ const selEngine = document.getElementById("sel-engine") as HTMLSelectElement;
 const selVoice = document.getElementById("sel-voice") as HTMLSelectElement;
 const selLanguage = document.getElementById("sel-language") as HTMLSelectElement;
 const inpPause = document.getElementById("inp-pause") as HTMLInputElement;
+const rngSpeed = document.getElementById("rng-speed") as HTMLInputElement;
 const inpSpeed = document.getElementById("inp-speed") as HTMLInputElement;
-const wrapSpeed = document.getElementById("wrap-speed") as HTMLLabelElement;
 const chkStudent = document.getElementById("chk-student") as HTMLInputElement;
 const inpStudentModel = document.getElementById("inp-student-model") as HTMLInputElement;
 const btnLoadStudent = document.getElementById("btn-load-student") as HTMLButtonElement;
@@ -85,8 +92,6 @@ function populateEngineOptions(engineId: TtsEngineId, voice: string, language: s
       opt.textContent = NEUTTS_LANGUAGE_LABELS[lang];
       selLanguage.appendChild(opt);
     }
-    wrapSpeed.style.opacity = "0.45";
-    inpSpeed.disabled = true;
   } else {
     for (const v of SUPERTONIC_VOICES) {
       const opt = document.createElement("option");
@@ -100,8 +105,6 @@ function populateEngineOptions(engineId: TtsEngineId, voice: string, language: s
       opt.textContent = SUPERTONIC_LANGUAGE_LABELS[lang];
       selLanguage.appendChild(opt);
     }
-    wrapSpeed.style.opacity = "1";
-    inpSpeed.disabled = false;
   }
 
   const validVoice = Array.from(selVoice.options).some((o) => o.value === voice)
@@ -114,12 +117,18 @@ function populateEngineOptions(engineId: TtsEngineId, voice: string, language: s
   selLanguage.value = validLang;
 }
 
+function syncSpeedUi(speed: number): void {
+  const clamped = clampExtensionSpeed(speed);
+  inpSpeed.value = String(clamped);
+  rngSpeed.value = String(findNearestSpeedStopIndex(clamped));
+}
+
 function syncSettingsUi(settings: ExtensionSettings): void {
   selMode.value = settings.readingMode;
   selEngine.value = settings.ttsEngineId;
   populateEngineOptions(settings.ttsEngineId, settings.voice, settings.language);
   inpPause.value = String(settings.pauseMs);
-  inpSpeed.value = String(settings.speed);
+  syncSpeedUi(settings.speed);
   chkStudent.checked = settings.useStudentOnnx;
   inpStudentModel.value = settings.studentModelId;
 }
@@ -368,11 +377,26 @@ async function init(): Promise<void> {
   });
 
   inpPause.addEventListener("change", () => {
-    void persistSettingsPatch({ pauseMs: Number.parseInt(inpPause.value, 10) || 260 });
+    const parsed = Number.parseInt(inpPause.value, 10);
+    void persistSettingsPatch({ pauseMs: Number.isFinite(parsed) ? parsed : 260 });
+  });
+
+  rngSpeed.addEventListener("input", () => {
+    const parsedIdx = Number.parseInt(rngSpeed.value, 10);
+    const idx = Math.max(
+      0,
+      Math.min(SPEED_SNAP_STOPS.length - 1, Number.isFinite(parsedIdx) ? parsedIdx : 2),
+    );
+    const nextSpeed = SPEED_SNAP_STOPS[idx];
+    inpSpeed.value = String(nextSpeed);
+    void persistSettingsPatch({ speed: nextSpeed });
   });
 
   inpSpeed.addEventListener("change", () => {
-    void persistSettingsPatch({ speed: Number.parseFloat(inpSpeed.value) || 1.05 });
+    const raw = Number.parseFloat(inpSpeed.value);
+    const nextSpeed = clampExtensionSpeed(Number.isFinite(raw) ? raw : currentSettings.speed);
+    syncSpeedUi(nextSpeed);
+    void persistSettingsPatch({ speed: nextSpeed });
   });
 
   chkStudent.addEventListener("change", () => {

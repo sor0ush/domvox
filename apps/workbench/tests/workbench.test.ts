@@ -55,6 +55,7 @@ import {
   chunkTextForTts,
   clampDenoisingSteps,
   clampSpeed,
+  clampSupertonicSpeed,
   encodeSupertonic3Text,
   getDefaultVoiceForEngine,
   getMaxChunkCharsForLanguage,
@@ -172,8 +173,10 @@ describe("Supertonic adapter and look-ahead helpers", () => {
     expect(clampDenoisingSteps(1)).toBe(2);
     expect(clampDenoisingSteps(15)).toBe(10);
     expect(clampDenoisingSteps(5.4)).toBe(5);
-    expect(clampSpeed(0.2)).toBe(0.7);
-    expect(clampSpeed(2.0)).toBe(1.5);
+    expect(clampSpeed(0.2)).toBe(0.5);
+    expect(clampSpeed(2.4)).toBe(2);
+    expect(clampSupertonicSpeed(0.2)).toBe(0.7);
+    expect(clampSupertonicSpeed(2.0)).toBe(1.5);
     expect(getVoiceStyleUrl("M3")).toBe(
       "https://huggingface.co/Supertone/supertonic-3/resolve/main/voice_styles/M3.json",
     );

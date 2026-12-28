@@ -1,8 +1,8 @@
 # domvox — Live Handoff State
 
-- **Last tool used:** `agy` (Antigravity)
-- **Current Phase:** Sprint Complete (**20 / 20** — `T-20` done) + Desktop Chrome MV3 Extension (`apps/extension/`) implemented
-- **Active Task:** None (`T-01`..`T-20` complete; Chrome MV3 real-web extension built & smoke-tested in `apps/extension/`)
+- **Last tool used:** Cursor
+- **Current Phase:** Sprint Complete (**20 / 20** — `T-20` done) + Desktop Chrome MV3 Extension (`apps/extension/`) rebuilt after real-web QA fixes
+- **Active Task:** None (`T-01`..`T-20` complete; Chrome MV3 real-web extension rebuilt as `apps/extension/dist/` + `apps/extension/domvox-extension-v0.1.0.zip`)
 - **Completed Tasks:**
   - `EXT` *(done, `apps/extension/` + surgical MV3/MathJax updates in `apps/workbench/src/`)* — Built fresh Chrome Manifest V3 extension (`apps/extension/dist/`) reusing `domvox` TypeScript runtime (`apps/workbench/src/{dom,llm,tts,audio}`) and frozen `contracts/schema.ts`:
     - Updated `student.worker.ts` (MV3 `useWasmCache = false` + local `/ort/` `wasmPaths`), `supertonic.worker.ts` (local `/ort/` `wasmPaths`), `neutts.worker.ts` (local `/vendor/neutts/neutts-web.mjs` under `chrome-extension:`), and `speechBaseline.ts` (MathJax v2/v3 duplicate suppression keeping assistive `<math>`).
@@ -14,6 +14,7 @@
     - **Cross-tab controls & Pause/Rewind UX:** Fixed `pause()` during inter-segment gaps & loading (keeps `Pause`/`Resume` distinct, never replaced by `Loading…`), added `rewind(5)` (`-5s`, jumps to previous segment near `0s`) + `seekbackward` MediaSession handler, synced state from Offscreen on SW wake, added live toolbar badge (`▶`/`||`/`…`), added **Active Reading Tab** bar with **Go to Tab ↗** in popup, and added **`-5s`** to both popup and floating mini-bar.
     - **`q4` Student ONNX sync (`a211ad8` + `be68c2a`):** Synced extension popup/offscreen/background/floating bar to split `q4` WebGPU/WASM model (no `shader-f16` gate, auto-evicts stale `q4f16` Cache Storage entries), added non-blocking background Student warmup on pages with structured blocks, displayed `Student ONNX · <backend>` badge, and added guardrail fallback reason + **Use Student anyway** / **Retry** controls in popup.
     - **CWS MV3 readiness patch:** Bundled `neutts-web.wasm` locally inside `dist/vendor/neutts/`, switched `neutts.worker.ts` to load local `.wasm` under `chrome-extension:`, removed `brevitech-tools.static.hf.space` from `manifest.json`, pinned `supertonic.worker.ts` to `.asyncify.{mjs,wasm}`, pruned duplicate Vite `assets/ort-wasm-*.wasm` + unused ORT flavors, added `apps/extension/PRIVACY.md`, and added `bun run zip` (`apps/extension/domvox-extension-v<ver>.zip`).
+    - **Real-web QA + playback fixes (rebuild):** Selection after split long paragraphs now maps by `data-seg-id` / `data-seg-ids` instead of zipped DOM indexes; **Read from here** records right-click coordinates and falls back through selection/link/hover/viewport instead of jumping to the first article block; Wikipedia `<math display="block">` inside `<p>` and arXiv `ltx_equation` tables now classify as `math` for Student ONNX; copy-button chrome is skipped and `<pre class="language-*">` is spoken with the real language; popup speed is a `0.5x–2x` snap slider with an editable override, applied live with pitch-preserved playback on both NeuTTS and Supertonic.
   - `T-20` *(done, `docs/model_card.md`, `README.md`, `apps/workbench/src/llm/`, HF Hub `Sor0ush/domvox-qwen3.5-0.8b-onnx`)* — Published `T-19` benchmark results to repo & Hugging Face Model Card (`packages/training/update_model_card.py` + `tests/test_hf_jobs.py`), patched remote `generation_config.json` (`eos_token_id: [248044, 248046]`), `tokenizer_config.json` (embedded `chat_template`), and `onnx/model_q4f16.onnx` (resolved 24 symbolic `kv_cache_dim` entries to concrete `256`), uploaded `t19_benchmark_report.json` to Hub, defaulted the webapp/model card to public handle `Sor0ush/domvox-qwen3.5-0.8b-onnx`, and wired the dedicated Transformers.js v4 browser Student ONNX worker into `apps/workbench/`:
     - Added `apps/workbench/src/llm/{prompt,guardrail,protocol,runtimePatch,student.worker,studentManager}.ts` (verbatim `STUDENT_SYSTEM_PROMPT`, pure tag-depth HTML stripper skipping nested `.katex-html` & footnote `<sup>`, numeric-parity + TTS-hygiene guardrail w/ JS baseline fallback, look-ahead prefetch for upcoming `table`/`math` segments, Browser Cache API, and `patchQwen35Runtime()` fixing `vision_config.spatial_merge_size`, in-place `past_key_values.*` `kv_cache_dim=256`, and the `_get_text_only_rope_index()` `mrope_position_deltas` sign bug).
     - Updated `src/data/traces.ts` (3-way `ScriptSource` + `student_onnx` / `Fallback · JS` badges), `src/audio/player.ts` (`prepareSegment`, `canPrefetchItem`, `engineId` in `synthSettings`), `src/main.ts` (`#student-pill`, `#input-student-model`, `#btn-load-student`, 3-way `Student ONNX | Teacher | JS Baseline` toggle, per-card `Rewrite` button, WAV export rewrite hook), `src/style.css`, `.env.example` (`VITE_STUDENT_MODEL_ID`), and `README.md` (benchmark table + 45s Chrome demo walkthrough).
@@ -132,8 +133,9 @@
 - `HF_TOKEN`: unset and never read.
 
 ## Verification Commands & Latest Output
-- Workbench unit tests (Bun): `cd apps/workbench && bun test` → `20 pass, 0 fail, 150 expect() calls`
+- Workbench unit tests (Bun): `cd apps/workbench && bun test` → `25 pass, 0 fail, 197 expect() calls`
 - Workbench typecheck + build (Bun): `cd apps/workbench && bun run build` → `tsc && vite build` passed (`student.worker`, `neutts.worker`, `supertonic.worker`, `onnxruntime-web@1.33.0-dev.20261112-74f861c52`)
+- Extension typecheck + CWS zip + tests: `cd apps/extension && bun run typecheck && bun run zip && bun test` → `tsc --noEmit` green, `apps/extension/dist/` `36.96 MiB`, `apps/extension/domvox-extension-v0.1.0.zip` `9.89 MiB` (`31` entries, local `manifest.json`, no remote JS hosts), `bun test` **`18 pass, 0 fail (154 expect() calls)`**
 - Cross-language TS → Python schema validation: `bun -e ... | uv run python -c ...` → `Cross-language schema validation OK: tr-01_saas_pricing_grid-seg-001-crossval / rev-...`
 - `T-12` batch generation: `uv run python -m packages.eval_pipeline.teacher_agent --batch --max-samples 48` (resumed once via `--resume` after 1 transient empty-content reply) → `48/48` traces (`error_count=0`), `38/48` (`79.17%`) passed all checks (`28/30` primary, `11/11` math), `tts_hygiene=1.0`, `numeric_parity=0.9638`, `length_budget=0.9905`, `76,364 in / 62,663 out`, `corpus_version=ecbfa79`, `prompt_uri=prompts:/table-to-speech/2`, `artifacts/traces.jsonl` PII-clean
 - `T-14` Judge calibration: `uv run python -m packages.eval_pipeline.eval_suite --calibrate --n-positive 12 --n-negative 8 --max-workers 2` → run `dd190748d70a4ae999690a561ace47cf`, **`agreement=0.95` (`19/20`), `TPR=0.9167`, `TNR=1.0`, `F1=0.9565`, `cohen_kappa=0.898`, `meets_gate=True`**, registered `prompts:/judge-rubric/1` (`@aligned-v1`) & `spoken_clarity` v1
@@ -151,8 +153,10 @@
 - Review bridge API: `uv run python -m packages.eval_pipeline.bridge_api` (serves on `http://127.0.0.1:8000`)
 
 ## Exact Next Step
-1. All 20 sprint tasks (`T-01`..`T-20`) are complete! Test interactive Chrome playback on a GPU machine with WebGPU `shader-f16` enabled using default `Sor0ush/domvox-qwen3.5-0.8b-onnx` and either **NeuTTS Mini 1** or **Supertonic-3**.
-2. Optional v2 training follow-up: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces on `datasets/Sor0ush/domvox-traces` to close the `starter_holdout` gap (`37.5%` → `70%+`), and optionally export a `q4` (non-f16) variant if WASM/SwiftShader CPU execution of the Student LLM is needed.
+1. Reload unpacked `apps/extension/dist` in Chrome and smoke-test Wikipedia/arXiv math, selection, **Read from here**, and `0.5x–2x` speed before any Chrome Web Store upload.
+2. If rebranding before store submission, change the public name in `apps/extension/public/manifest.json`, popup/reader titles, `PRIVACY.md`, and the zip filename, then rebuild.
+3. Host `apps/extension/PRIVACY.md` at a public HTTPS URL, pay the Chrome Web Store developer fee, and submit `apps/extension/domvox-extension-v0.1.0.zip` from the Developer Dashboard.
+4. Optional v2 training follow-up: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces on `datasets/Sor0ush/domvox-traces` to close the `starter_holdout` gap (`37.5%` → `70%+`).
 
 ## Ready Prompts for Next Lanes
 

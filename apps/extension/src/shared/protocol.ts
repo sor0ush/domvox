@@ -81,10 +81,20 @@ export type ExtractRequestMode =
   | "from_here"
   | "element";
 
+export interface ContextClickHint {
+  selectionText?: string;
+  linkUrl?: string;
+}
+
 export type ContentScriptRequest =
   | { type: "DOMVOX_PING" }
   | { type: "DOMVOX_HAS_SELECTION" }
-  | { type: "DOMVOX_EXTRACT"; mode: ExtractRequestMode; readingMode: ReadingMode }
+  | {
+      type: "DOMVOX_EXTRACT";
+      mode: ExtractRequestMode;
+      readingMode: ReadingMode;
+      contextHint?: ContextClickHint;
+    }
   | { type: "DOMVOX_SNAPSHOT"; snapshot: PlaybackSnapshot }
   | { type: "DOMVOX_CLEAR_UI" };
 
