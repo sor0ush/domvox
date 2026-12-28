@@ -1,9 +1,10 @@
 # domvox — Live Handoff State
 
 - **Last tool used:** Cursor
-- **Current Phase:** Sprint Complete (**20 / 20** — `T-20` done) + Desktop Chrome MV3 Extension (`apps/extension/`) rebuilt after real-web QA fixes
-- **Active Task:** None (`T-01`..`T-20` complete; Chrome MV3 real-web extension rebuilt as `apps/extension/dist/` + `apps/extension/domvox-extension-v0.1.0.zip`)
+- **Current Phase:** Sprint Complete (**20 / 20** — `T-20` done) + public **ReadLayout Aloud** product repo (`ReadLayoutAloud/` submodule) with site + independently buildable extension source
+- **Active Task:** Host `ReadLayoutAloud/site` on Cloudflare Pages at `readlayout.flexison.com`
 - **Completed Tasks:**
+  - `EXT-public` *(done, submodule `ReadLayoutAloud/` → `https://github.com/sor0ush/ReadLayoutAloud`)* — Published the public product repo with `site/` (`/`, `/privacy/`, `/support/`) plus independently buildable extension source at `apps/extension/`, vendored runtime `apps/workbench/src/{audio,dom,llm,tts}`, and `contracts/schema.ts`. Verified `bun install`, `tsc --noEmit`, `bun run build`, and `bun test` (`18 pass`). DomVox keeps the original `apps/extension/` workflow; clone with `git submodule update --init`.
   - `EXT` *(done, `apps/extension/` + surgical MV3/MathJax updates in `apps/workbench/src/`)* — Built fresh Chrome Manifest V3 extension (`apps/extension/dist/`) reusing `domvox` TypeScript runtime (`apps/workbench/src/{dom,llm,tts,audio}`) and frozen `contracts/schema.ts`:
     - Updated `student.worker.ts` (MV3 `useWasmCache = false` + local `/ort/` `wasmPaths`), `supertonic.worker.ts` (local `/ort/` `wasmPaths`), `neutts.worker.ts` (local `/vendor/neutts/neutts-web.mjs` under `chrome-extension:`), and `speechBaseline.ts` (MathJax v2/v3 duplicate suppression keeping assistive `<math>`).
     - Implemented `src/content/{articleExtractor,selectionExtractor,markdownExtractor,pdfDetector,floatingPlayer,content}.ts`: non-destructive live-DOM article scorer filtering nav/cookies/ads/sidebars/comments/footers/link-density chrome/layout tables; exact partial-text & multi-block selection extraction + single-element right-click mode; raw `.md` parser (deferring automatically to `articleExtractor` when a Markdown viewer extension renders HTML); native PDF detection + web PDF.js `.textLayer` extraction; Shadow-DOM floating mini-bar.
@@ -153,10 +154,11 @@
 - Review bridge API: `uv run python -m packages.eval_pipeline.bridge_api` (serves on `http://127.0.0.1:8000`)
 
 ## Exact Next Step
-1. Reload unpacked `apps/extension/dist` in Chrome and smoke-test Wikipedia/arXiv math, selection, **Read from here**, and `0.5x–2x` speed before any Chrome Web Store upload.
-2. If rebranding before store submission, change the public name in `apps/extension/public/manifest.json`, popup/reader titles, `PRIVACY.md`, and the zip filename, then rebuild.
-3. Host `apps/extension/PRIVACY.md` at a public HTTPS URL, pay the Chrome Web Store developer fee, and submit `apps/extension/domvox-extension-v0.1.0.zip` from the Developer Dashboard.
-4. Optional v2 training follow-up: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces on `datasets/Sor0ush/domvox-traces` to close the `starter_holdout` gap (`37.5%` → `70%+`).
+1. Connect `sor0ush/ReadLayoutAloud` to Cloudflare Pages: Framework **None**, build command `exit 0`, output directory `site`. After the first deploy, attach custom domain `readlayout.flexison.com`.
+2. Confirm live URLs: `https://readlayout.flexison.com/`, `/privacy/`, `/support/`.
+3. If rebranding before store submission, change the public name in the extension manifest, popup/reader titles, privacy copy, and zip filename, then rebuild in `ReadLayoutAloud/apps/extension`.
+4. Pay the Chrome Web Store developer fee and submit the rebuilt zip from the Developer Dashboard using the hosted privacy URL.
+5. Optional v2 training follow-up: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces on `datasets/Sor0ush/domvox-traces` to close the `starter_holdout` gap (`37.5%` → `70%+`).
 
 ## Ready Prompts for Next Lanes
 

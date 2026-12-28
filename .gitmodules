@@ -1,0 +1,3 @@
+[submodule "ReadLayoutAloud"]
+	path = ReadLayoutAloud
+	url = https://github.com/sor0ush/ReadLayoutAloud.git

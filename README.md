@@ -32,6 +32,10 @@ Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygie
 - **By slice (`finetuned_onnx` Judge / NP):** `table_detailed` `79.6% / 86.0%`, `math_detailed` `64.3% / 97.6%`, `table_summary` `52.0% / 90.0%`.
 - **By holdout cohort (`finetuned_onnx` Judge / NP):** `generated_holdout` (`153`) `75.2% / 94.1%`, unseen hand-crafted `starter_holdout` (`32`) `37.5% / 68.8%` (vs. base `12.5%`).
 
+## Public product repo (`ReadLayoutAloud/`)
+
+The public website, privacy policy, and independently buildable extension source live in the [ReadLayoutAloud](https://github.com/sor0ush/ReadLayoutAloud) submodule. Clone with `git submodule update --init`. DomVox still contains the research copy of the extension at `apps/extension/`.
+
 ## Desktop Chrome Extension (`apps/extension/`, Manifest V3)
 
 Apply DomVox directly on real web articles, Markdown pages, PDFs, and highlighted selections without forking legacy Read Aloud:
