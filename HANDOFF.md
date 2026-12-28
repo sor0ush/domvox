@@ -2,7 +2,7 @@
 
 - **Last tool used:** Cursor
 - **Current Phase:** Sprint Complete (**20 / 20** — `T-20` done) + public **ReadLayout Aloud** product repo (`ReadLayoutAloud/` submodule) with site + independently buildable extension source
-- **Active Task:** Host `ReadLayoutAloud/site` on Cloudflare Pages at `readlayout.flexison.com`
+- **Active Task:** Chrome Web Store publisher registration and dashboard submission for ReadLayout Aloud
 - **Completed Tasks:**
   - `EXT-public` *(done, submodule `ReadLayoutAloud/` → `https://github.com/sor0ush/ReadLayoutAloud`)* — Published the public product repo with `site/` (`/`, `/privacy/`, `/support/`) plus independently buildable extension source at `apps/extension/`, vendored runtime `apps/workbench/src/{audio,dom,llm,tts}`, and `contracts/schema.ts`. Verified `bun install`, `tsc --noEmit`, `bun run build`, and `bun test` (`18 pass`). DomVox now builds the extension only from the submodule (`ReadLayoutAloud/apps/extension/`); clone with `git submodule update --init`.
   - `EXT` *(done, `apps/extension/` + surgical MV3/MathJax updates in `apps/workbench/src/`)* — Built fresh Chrome Manifest V3 extension (`apps/extension/dist/`) reusing `domvox` TypeScript runtime (`apps/workbench/src/{dom,llm,tts,audio}`) and frozen `contracts/schema.ts`:
@@ -154,11 +154,10 @@
 - Review bridge API: `uv run python -m packages.eval_pipeline.bridge_api` (serves on `http://127.0.0.1:8000`)
 
 ## Exact Next Step
-1. Connect `sor0ush/ReadLayoutAloud` to Cloudflare Pages: Framework **None**, build command `exit 0`, output directory `site`. After the first deploy, attach custom domain `readlayout.flexison.com`.
-2. Confirm live URLs: `https://readlayout.flexison.com/`, `/privacy/`, `/support/`.
-3. If rebranding before store submission, change the public name in the extension manifest, popup/reader titles, privacy copy, and zip filename, then rebuild in `ReadLayoutAloud/apps/extension`.
-4. Pay the Chrome Web Store developer fee and submit the rebuilt zip from the Developer Dashboard using the hosted privacy URL.
-5. Optional v2 training follow-up: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces on `datasets/Sor0ush/domvox-traces` to close the `starter_holdout` gap (`37.5%` → `70%+`).
+1. Public site is live at `https://readlayout.flexison.com/`, `/privacy/`, and `/support/`.
+2. Extension UI, privacy copy, zip, listing assets, permission justifications, and reviewer notes are prepared in the `ReadLayoutAloud` working tree. Rebuild with `cd ReadLayoutAloud/apps/extension && bun run zip`. Upload `readlayout-aloud-v0.1.0.zip`.
+3. Complete Chrome Web Store publisher registration, $5 fee, and 2-Step Verification, then paste `ReadLayoutAloud/store/LISTING.md` into the dashboard and submit.
+4. Optional v2 training follow-up: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces on `datasets/Sor0ush/domvox-traces` to close the `starter_holdout` gap (`37.5%` → `70%+`).
 
 ## Ready Prompts for Next Lanes
 
