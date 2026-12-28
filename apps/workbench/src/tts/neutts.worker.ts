@@ -218,14 +218,26 @@ class NeuTtsWorkerAdapter implements TtsEngineAdapter {
 
     this.initPromise = (async () => {
       try {
-        const wasmBytes = await fetchCachedBytes(
-          NEUTTS_ENGINE_WASM_URL,
-          "neutts-web.wasm",
-          onProgress,
-        );
-        const wasmModule = await WebAssembly.compile(wasmBytes.slice().buffer);
         const isExtensionContext =
           typeof self !== "undefined" && self.location?.protocol === "chrome-extension:";
+        let wasmBytes: Uint8Array;
+        if (isExtensionContext) {
+          // MV3 Chrome Web Store policy requires all executable .wasm binaries to be bundled locally.
+          const localWasmUrl = new URL("/vendor/neutts/neutts-web.wasm", self.location.origin).href;
+          onProgress?.({ status: "loading", file: "neutts-web.wasm" });
+          const res = await fetch(localWasmUrl);
+          if (!res.ok) {
+            throw new Error(`Failed to load bundled neutts-web.wasm: HTTP ${res.status}`);
+          }
+          wasmBytes = new Uint8Array(await res.arrayBuffer());
+        } else {
+          wasmBytes = await fetchCachedBytes(
+            NEUTTS_ENGINE_WASM_URL,
+            "neutts-web.wasm",
+            onProgress,
+          );
+        }
+        const wasmModule = await WebAssembly.compile(wasmBytes.slice().buffer);
         const moduleUrl = isExtensionContext
           ? new URL("/vendor/neutts/neutts-web.mjs", self.location.origin).href
           : NEUTTS_ENGINE_MODULE_URL;
@@ -239,7 +251,7 @@ class NeuTtsWorkerAdapter implements TtsEngineAdapter {
             });
             return {};
           },
-          locateFile: (file: string) => new URL(file, NEUTTS_ENGINE_MODULE_URL).href,
+          locateFile: (file: string) => new URL(file, moduleUrl).href,
           onAudio: (pcm: Float32Array) => {
             this.currentChunkAudio.push(pcm.slice());
           },

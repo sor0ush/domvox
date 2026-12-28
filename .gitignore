@@ -17,6 +17,7 @@ node_modules/
 apps/workbench/dist/
 apps/extension/dist/
 apps/extension/.cache/
+apps/extension/*.zip
 
 # Local MLflow & generated artifacts
 mlruns/

@@ -25,8 +25,12 @@ import type { MainToWorkerMessage, WorkerToMainMessage } from "./protocol.ts";
 ort.env.wasm.proxy = false;
 if (typeof self !== "undefined" && self.location?.protocol === "chrome-extension:") {
   // MV3 CSP forbids loading ORT WASM/JSEP loaders from remote CDNs.
+  const ortBase = new URL("/ort/", self.location.origin).href;
   ort.env.wasm.numThreads = 1;
-  ort.env.wasm.wasmPaths = new URL("/ort/", self.location.origin).href;
+  ort.env.wasm.wasmPaths = {
+    mjs: `${ortBase}ort-wasm-simd-threaded.asyncify.mjs`,
+    wasm: `${ortBase}ort-wasm-simd-threaded.asyncify.wasm`,
+  };
 }
 
 const ASSET_CACHE_NAME = "domvox-supertonic-3-v1";

@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "bun run scripts/build.ts",
+    "zip": "bun run scripts/build.ts --zip",
     "test": "bun test"
   },
   "dependencies": {

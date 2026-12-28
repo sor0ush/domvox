@@ -1,4 +1,13 @@
-import { createWriteStream, existsSync, mkdirSync, readFileSync, copyFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve, join } from "node:path";
 import { deflateSync } from "node:zlib";
 
@@ -7,16 +16,12 @@ const distDir = join(extRoot, "dist");
 const cacheDir = join(extRoot, ".cache");
 const NEUTTS_ENGINE_MODULE_URL =
   "https://brevitech-tools.static.hf.space/vendor/neutts/neutts-web.mjs";
+const NEUTTS_ENGINE_WASM_URL =
+  "https://brevitech-tools.static.hf.space/vendor/neutts/neutts-web.wasm";
 
 const ORT_FILES = [
   "ort-wasm-simd-threaded.asyncify.mjs",
   "ort-wasm-simd-threaded.asyncify.wasm",
-  "ort-wasm-simd-threaded.jsep.mjs",
-  "ort-wasm-simd-threaded.jsep.wasm",
-  "ort-wasm-simd-threaded.jspi.mjs",
-  "ort-wasm-simd-threaded.jspi.wasm",
-  "ort-wasm-simd-threaded.mjs",
-  "ort-wasm-simd-threaded.wasm",
 ] as const;
 
 function crc32(buf: Uint8Array): number {
@@ -125,22 +130,46 @@ async function runCmd(args: string[], cwd: string): Promise<void> {
   }
 }
 
-async function ensureCachedNeuTtsModule(): Promise<string> {
+async function ensureCachedFile(
+  url: string,
+  filename: string,
+  minBytes: number,
+): Promise<string> {
   mkdirSync(cacheDir, { recursive: true });
-  const cachedPath = join(cacheDir, "neutts-web.mjs");
+  const cachedPath = join(cacheDir, filename);
   if (existsSync(cachedPath)) {
-    const content = readFileSync(cachedPath);
-    if (content.byteLength > 1000) {
+    const size = statSync(cachedPath).size;
+    if (size >= minBytes) {
       return cachedPath;
     }
   }
-  const res = await fetch(NEUTTS_ENGINE_MODULE_URL);
+  const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`Failed to fetch neutts-web.mjs: HTTP ${res.status}`);
+    throw new Error(`Failed to fetch ${filename}: HTTP ${res.status}`);
   }
   const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.byteLength < minBytes) {
+    throw new Error(`Downloaded ${filename} unexpectedly small: ${bytes.byteLength} bytes`);
+  }
   writeFileSync(cachedPath, bytes);
   return cachedPath;
+}
+
+function getDirSizeBytes(dir: string): number {
+  let total = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      total += getDirSizeBytes(full);
+    } else if (entry.isFile()) {
+      total += statSync(full).size;
+    }
+  }
+  return total;
+}
+
+function formatMiB(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
 function findOrtDistDir(): string {
@@ -199,7 +228,17 @@ async function main(): Promise<void> {
     writeFileSync(join(iconsDir, `icon${size}.png`), generateIconPng(size));
   }
 
-  // 5. Copy local ORT runtime WASM + JSEP files for MV3 CSP compliance.
+  // 5. Prune duplicate Vite-emitted ORT wasm assets; both workers load from /ort/.
+  const assetsDir = join(distDir, "assets");
+  if (existsSync(assetsDir)) {
+    for (const file of readdirSync(assetsDir)) {
+      if (file.startsWith("ort-wasm-") && file.endsWith(".wasm")) {
+        rmSync(join(assetsDir, file), { force: true });
+      }
+    }
+  }
+
+  // 6. Copy local ORT asyncify runtime files for MV3 CSP compliance.
   const ortSrc = findOrtDistDir();
   const ortDst = join(distDir, "ort");
   mkdirSync(ortDst, { recursive: true });
@@ -207,21 +246,44 @@ async function main(): Promise<void> {
     copyFileSync(join(ortSrc, file), join(ortDst, file));
   }
 
-  // 6. Copy PDF.js worker locally for MV3 CSP compliance.
+  // 7. Copy PDF.js worker locally for MV3 CSP compliance.
   const pdfWorkerSrc = findPdfWorkerPath();
   const pdfDst = join(distDir, "vendor/pdfjs");
   mkdirSync(pdfDst, { recursive: true });
   copyFileSync(pdfWorkerSrc, join(pdfDst, "pdf.worker.min.mjs"));
 
-  // 7. Cache & copy neutts-web.mjs locally (MV3 bans remote executable JS).
-  const neuttsModuleCached = await ensureCachedNeuTtsModule();
+  // 8. Cache & copy neutts-web.mjs + neutts-web.wasm locally (CWS MV3 bans remote JS & WASM).
+  const neuttsModuleCached = await ensureCachedFile(NEUTTS_ENGINE_MODULE_URL, "neutts-web.mjs", 1_000);
+  const neuttsWasmCached = await ensureCachedFile(
+    NEUTTS_ENGINE_WASM_URL,
+    "neutts-web.wasm",
+    1_000_000,
+  );
   const neuttsDst = join(distDir, "vendor/neutts");
   mkdirSync(neuttsDst, { recursive: true });
   copyFileSync(neuttsModuleCached, join(neuttsDst, "neutts-web.mjs"));
+  copyFileSync(neuttsWasmCached, join(neuttsDst, "neutts-web.wasm"));
 
-  // Ensure no unused handle leak.
-  void createWriteStream;
-  console.log("DomVox MV3 extension built cleanly -> apps/extension/dist/");
+  const distBytes = getDirSizeBytes(distDir);
+  console.log(`DomVox MV3 extension built cleanly -> apps/extension/dist/ (${formatMiB(distBytes)})`);
+
+  // 9. Optional Chrome Web Store / Edge Add-ons ZIP archive (--zip).
+  if (process.argv.includes("--zip")) {
+    const manifest = JSON.parse(readFileSync(join(distDir, "manifest.json"), "utf-8")) as {
+      version?: string;
+    };
+    const version = manifest.version ?? "0.1.0";
+    const zipName = `domvox-extension-v${version}.zip`;
+    const zipPath = join(extRoot, zipName);
+    if (existsSync(zipPath)) {
+      rmSync(zipPath, { force: true });
+    }
+    await runCmd(["zip", "-q", "-r", `../${zipName}`, "."], distDir);
+    const zipBytes = statSync(zipPath).size;
+    console.log(
+      `Packaged CWS archive -> apps/extension/${zipName} (${formatMiB(zipBytes)}, unpacked ${formatMiB(distBytes)})`,
+    );
+  }
 }
 
 main().catch((err) => {

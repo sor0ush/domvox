@@ -448,13 +448,8 @@ describe("Extension dist artifact checks", () => {
       "icons/icon128.png",
       "ort/ort-wasm-simd-threaded.asyncify.mjs",
       "ort/ort-wasm-simd-threaded.asyncify.wasm",
-      "ort/ort-wasm-simd-threaded.jsep.mjs",
-      "ort/ort-wasm-simd-threaded.jsep.wasm",
-      "ort/ort-wasm-simd-threaded.jspi.mjs",
-      "ort/ort-wasm-simd-threaded.jspi.wasm",
-      "ort/ort-wasm-simd-threaded.mjs",
-      "ort/ort-wasm-simd-threaded.wasm",
       "vendor/neutts/neutts-web.mjs",
+      "vendor/neutts/neutts-web.wasm",
       "vendor/pdfjs/pdf.worker.min.mjs",
     ];
     for (const rel of required) {
@@ -463,13 +458,27 @@ describe("Extension dist artifact checks", () => {
     const contentJs = readFileSync(join(distDir, "content.js"), "utf-8");
     expect(/^import\s/m.test(contentJs)).toBe(false);
 
-    // Ensure NeuTTS worker uses instantiateWasm + WebAssembly.compile (not ignored wasmBinary).
+    // Ensure duplicate Vite-emitted ORT wasm assets are pruned.
+    const assetsDir = join(distDir, "assets");
+    const dupOrtWasms = readdirSync(assetsDir).filter(
+      (name) => name.startsWith("ort-wasm-") && name.endsWith(".wasm"),
+    );
+    expect(dupOrtWasms).toEqual([]);
+
+    // Ensure Chrome Web Store manifest excludes brevitech-tools remote code host.
+    const manifest = JSON.parse(readFileSync(join(distDir, "manifest.json"), "utf-8")) as {
+      host_permissions?: string[];
+    };
+    expect(manifest.host_permissions ?? []).not.toContain("https://brevitech-tools.static.hf.space/*");
+
+    // Ensure NeuTTS worker uses bundled local .wasm under chrome-extension: + instantiateWasm.
     const neuttsWorkerSrc = readFileSync(
       resolve(import.meta.dirname, "../../workbench/src/tts/neutts.worker.ts"),
       "utf-8",
     );
     expect(neuttsWorkerSrc).toContain("WebAssembly.compile");
     expect(neuttsWorkerSrc).toContain("instantiateWasm");
+    expect(neuttsWorkerSrc).toContain("/vendor/neutts/neutts-web.wasm");
     expect(neuttsWorkerSrc).not.toContain("wasmBinary:");
 
     // Ensure Student ONNX worker configures asyncify WASM + single thread under chrome-extension:.
@@ -485,7 +494,6 @@ describe("Extension dist artifact checks", () => {
     expect(studentWorkerSrc).not.toContain("detectWebGpuF16Available");
 
     // Verify bundled dist assets reflect q4 migration & auto cache eviction.
-    const assetsDir = join(distDir, "assets");
     const studentBundleName = readdirSync(assetsDir).find(
       (name) => name.startsWith("student.worker-") && name.endsWith(".js"),
     );

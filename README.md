@@ -45,7 +45,11 @@ Apply DomVox directly on real web articles, Markdown pages, PDFs, and highlighte
 cd apps/extension
 bun install
 bun run typecheck && bun test && bun run build
+# Build a Chrome Web Store / Edge Add-ons upload archive (apps/extension/domvox-extension-v0.1.0.zip):
+bun run zip
 ```
+
+See [apps/extension/PRIVACY.md](apps/extension/PRIVACY.md) for the local-only Privacy Policy & permission justifications. All executable `.js` and `.wasm` runtimes (`neutts-web.wasm`, `ort-wasm-simd-threaded.asyncify.wasm`, `pdf.worker.min.mjs`) are bundled locally for MV3 Chrome Web Store compliance.
 
 Load in Chrome:
 1. Open `chrome://extensions` and enable **Developer mode**.
