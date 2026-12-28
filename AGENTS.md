@@ -7,6 +7,7 @@
 - `contracts/`: Source of truth (`schema.py` via Pydantic + matching `schema.ts`). Never change one without updating the other.
 - `corpus/samples/`: Sanitized standalone `.html` pages rendered via same-origin `iframe` (`srcdoc`).
 - `apps/workbench/`: Vite + TypeScript UI, Supertonic ONNX Web Worker, PCM WAV merger, Approve/Reject/Edit review controls.
+- `ReadLayoutAloud/`: Git submodule for the public site and Chrome MV3 extension (`https://github.com/sor0ush/ReadLayoutAloud`). Clone with `git submodule update --init`.
 - `packages/eval_pipeline/`: Credential-isolated client factory (`clients.py`), local SQLite MLflow 3 (`mlruns.db`), FastAPI review bridge (`localhost:8000`), deterministic Python verifiers, OpenAI-compatible Teacher Agent (`TEACHER_BASE_URL` / `TEACHER_API_KEY` / `TEACHER_MODEL`), and MLflow 3 `mlflow.genai.evaluate()` + `mlflow.genai.scorers` cross-family judge suite (separate OpenAI-compatible endpoint via `JUDGE_MODEL` + `OPENAI_API_KEY` / `OPENAI_BASE_URL` or `JUDGE_API_KEY` / `JUDGE_BASE_URL`).
 - `packages/training/`: Modal app (`modal_train.py`) with Persistent Volume, TRL LoRA SFT/GRPO, Trackio logging, and 4-bit ONNX export (`Qwen/Qwen3.5-0.8B` default).
 

@@ -34,9 +34,9 @@ Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygie
 
 ## Public product repo (`ReadLayoutAloud/`)
 
-The public website, privacy policy, and independently buildable extension source live in the [ReadLayoutAloud](https://github.com/sor0ush/ReadLayoutAloud) submodule. Clone with `git submodule update --init`. DomVox still contains the research copy of the extension at `apps/extension/`.
+The public website, privacy policy, and independently buildable extension source live in the [ReadLayoutAloud](https://github.com/sor0ush/ReadLayoutAloud) submodule. Clone with `git submodule update --init`.
 
-## Desktop Chrome Extension (`apps/extension/`, Manifest V3)
+## Desktop Chrome Extension (`ReadLayoutAloud/apps/extension/`, Manifest V3)
 
 Apply DomVox directly on real web articles, Markdown pages, PDFs, and highlighted selections without forking legacy Read Aloud:
 
@@ -46,18 +46,19 @@ Apply DomVox directly on real web articles, Markdown pages, PDFs, and highlighte
 - **MV3 Offscreen Engine (`offscreen.html`):** Runs `student.worker.ts` (Qwen3.5-0.8B `q4` ONNX, WebGPU with WASM fallback, auto-evicting stale `q4f16` caches) and `neutts.worker.ts` / `supertonic.worker.ts` on the `chrome-extension://` origin with local bundled ORT/NeuTTS/PDF.js assets (`'wasm-unsafe-eval'`, zero CDN JS), shared Cache API weights, background warmup when structured blocks exist, automatic idle VRAM unload (10 min), and JS baseline guardrail fallback with override/retry controls.
 
 ```bash
-cd apps/extension
+git submodule update --init
+cd ReadLayoutAloud/apps/extension
 bun install
 bun run typecheck && bun test && bun run build
-# Build a Chrome Web Store / Edge Add-ons upload archive (apps/extension/domvox-extension-v0.1.0.zip):
+# Build a Chrome Web Store / Edge Add-ons upload archive (ReadLayoutAloud/apps/extension/domvox-extension-v0.1.0.zip):
 bun run zip
 ```
 
-See [apps/extension/PRIVACY.md](apps/extension/PRIVACY.md) for the local-only Privacy Policy & permission justifications. All executable `.js` and `.wasm` runtimes (`neutts-web.wasm`, `ort-wasm-simd-threaded.asyncify.wasm`, `pdf.worker.min.mjs`) are bundled locally for MV3 Chrome Web Store compliance.
+See [ReadLayoutAloud/apps/extension/PRIVACY.md](ReadLayoutAloud/apps/extension/PRIVACY.md) for the local-only Privacy Policy & permission justifications. All executable `.js` and `.wasm` runtimes (`neutts-web.wasm`, `ort-wasm-simd-threaded.asyncify.wasm`, `pdf.worker.min.mjs`) are bundled locally for MV3 Chrome Web Store compliance.
 
 Load in Chrome:
 1. Open `chrome://extensions` and enable **Developer mode**.
-2. Click **Load unpacked** and select `apps/extension/dist`.
+2. Click **Load unpacked** and select `ReadLayoutAloud/apps/extension/dist`.
 3. Visit any article, `.md`, or `.pdf` page and click the **DomVox** toolbar icon (or press `Alt+Shift+R`, or right-click → **DomVox: ...**).
 4. Optional for local `file://` `.md`/`.pdf` pages: enable **Allow access to file URLs** on the DomVox card in `chrome://extensions`.
 

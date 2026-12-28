@@ -15,9 +15,9 @@ wheels/
 __pycache__/
 node_modules/
 apps/workbench/dist/
-apps/extension/dist/
-apps/extension/.cache/
-apps/extension/*.zip
+ReadLayoutAloud/apps/extension/dist/
+ReadLayoutAloud/apps/extension/.cache/
+ReadLayoutAloud/apps/extension/*.zip
 
 # Local MLflow & generated artifacts
 mlruns/
