@@ -325,8 +325,6 @@ export class PlaybackQueueController {
         }
       }
 
-      prefetchAllowed(this.callbacks.getItems());
-
       const entry = await this.ttsManager.synthesizeSegment(
         currentItem.segmentId,
         textToSpeak,

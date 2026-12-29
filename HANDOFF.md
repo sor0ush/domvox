@@ -136,7 +136,7 @@
 ## Verification Commands & Latest Output
 - Workbench unit tests (Bun): `cd apps/workbench && bun test` → `25 pass, 0 fail, 197 expect() calls`
 - Workbench typecheck + build (Bun): `cd apps/workbench && bun run build` → `tsc && vite build` passed (`student.worker`, `neutts.worker`, `supertonic.worker`, `onnxruntime-web@1.33.0-dev.20261112-74f861c52`)
-- Extension typecheck + CWS zip + tests: `cd ReadLayoutAloud/apps/extension && bun run typecheck && bun run zip && bun test` → `tsc --noEmit` green, `ReadLayoutAloud/apps/extension/dist/` `36.96 MiB`, CWS zip `9.89 MiB` (`31` entries, local `manifest.json`, no remote JS hosts), `bun test` **`18 pass, 0 fail (154 expect() calls)`**
+- Extension typecheck + tests + CWS zip: `cd ReadLayoutAloud/apps/extension && bun run typecheck && bun test && bun run zip` → `tsc --noEmit` green, **`33 pass, 0 fail`**, `CWS RHC audit passed (20 files scanned, 2 file(s) sanitized, 0 remote code URLs)`, fresh `readlayout-aloud-v0.1.0.zip` (`9.90 MiB`, unpacked `37.03 MiB`), `unlimitedStorage` enabled, prefetch head-of-line stall & nested Wikipedia infobox table bugs fixed, and GitHub Actions release workflow added (`.github/workflows/release-extension.yml`).
 - Cross-language TS → Python schema validation: `bun -e ... | uv run python -c ...` → `Cross-language schema validation OK: tr-01_saas_pricing_grid-seg-001-crossval / rev-...`
 - `T-12` batch generation: `uv run python -m packages.eval_pipeline.teacher_agent --batch --max-samples 48` (resumed once via `--resume` after 1 transient empty-content reply) → `48/48` traces (`error_count=0`), `38/48` (`79.17%`) passed all checks (`28/30` primary, `11/11` math), `tts_hygiene=1.0`, `numeric_parity=0.9638`, `length_budget=0.9905`, `76,364 in / 62,663 out`, `corpus_version=ecbfa79`, `prompt_uri=prompts:/table-to-speech/2`, `artifacts/traces.jsonl` PII-clean
 - `T-14` Judge calibration: `uv run python -m packages.eval_pipeline.eval_suite --calibrate --n-positive 12 --n-negative 8 --max-workers 2` → run `dd190748d70a4ae999690a561ace47cf`, **`agreement=0.95` (`19/20`), `TPR=0.9167`, `TNR=1.0`, `F1=0.9565`, `cohen_kappa=0.898`, `meets_gate=True`**, registered `prompts:/judge-rubric/1` (`@aligned-v1`) & `spoken_clarity` v1
@@ -154,9 +154,9 @@
 - Review bridge API: `uv run python -m packages.eval_pipeline.bridge_api` (serves on `http://127.0.0.1:8000`)
 
 ## Exact Next Step
-1. Public site is live at `https://readlayout.flexison.com/`, `/privacy/`, and `/support/`.
-2. Extension UI, privacy copy, zip, listing assets, permission justifications, and reviewer notes are prepared in the `ReadLayoutAloud` working tree. Rebuild with `cd ReadLayoutAloud/apps/extension && bun run zip`. Upload `readlayout-aloud-v0.1.0.zip`.
-3. Complete Chrome Web Store publisher registration, $5 fee, and 2-Step Verification, then paste `ReadLayoutAloud/store/LISTING.md` into the dashboard and submit.
+1. Public site is live at `https://readlayout.flexison.com/`, `/guide/` (both demo videos & screenshots verified `200 OK`), `/privacy/`, and `/support/`.
+2. `ReadLayoutAloud` is pushed with `unlimitedStorage`, zero-RHC `scripts/build.ts` audit, real-UI CWS `store/` pack (`5` `1280×800` screenshots + `440×280` & `1400×560` promo tiles), prefetch-stall & nested Wikipedia infobox fixes, and `.github/workflows/release-extension.yml` publishing `readlayout-aloud-v0.1.0.zip` to GitHub Releases.
+3. Upload `ReadLayoutAloud/apps/extension/readlayout-aloud-v0.1.0.zip` + `ReadLayoutAloud/store/` assets + `store/LISTING.md` (plus optional YouTube promo video URL) into the Chrome Web Store Developer Dashboard and submit for review.
 4. Optional v2 training follow-up: add OOD hand-crafted table layouts + `table_summary` DPO using the `384` rejected traces on `datasets/Sor0ush/domvox-traces` to close the `starter_holdout` gap (`37.5%` → `70%+`).
 
 ## Ready Prompts for Next Lanes

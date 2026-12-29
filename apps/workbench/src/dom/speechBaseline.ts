@@ -275,8 +275,69 @@ function speakCellValue(raw: string): string {
 
 interface ResolvedGridRow {
   cells: string[];
+  rawCellCount: number;
+  inThead: boolean;
+  allTh: boolean;
   isHeaderLike: boolean;
   isFullSpanNote: boolean;
+  isFullSpanBanner: boolean;
+  isKeyValueRow: boolean;
+}
+
+const INFOBOX_CLASS_RE = /(?:^|[\s_-])(?:infobox|sinottico|vcard|biography)(?:$|[\s_-])/i;
+
+function getDirectRowCells(row: HTMLTableRowElement): HTMLTableCellElement[] {
+  return Array.from(row.children).filter((child) => {
+    const tag = child.tagName.toUpperCase();
+    return tag === "TD" || tag === "TH";
+  }) as HTMLTableCellElement[];
+}
+
+function getDirectTableRows(table: HTMLTableElement): HTMLTableRowElement[] {
+  const rows: HTMLTableRowElement[] = [];
+  for (const child of Array.from(table.children)) {
+    const tag = child.tagName.toUpperCase();
+    if (tag === "TR") {
+      rows.push(child as HTMLTableRowElement);
+    } else if (tag === "THEAD" || tag === "TBODY" || tag === "TFOOT") {
+      for (const grand of Array.from(child.children)) {
+        if (grand.tagName.toUpperCase() === "TR") {
+          rows.push(grand as HTMLTableRowElement);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+function extractTableCellText(cell: Element): string {
+  const nestedTables = Array.from(cell.querySelectorAll("table"));
+  if (nestedTables.length === 0) {
+    return stripArticleNoise(extractCleanElementText(cell));
+  }
+
+  // Extract each direct child nested table cleanly so nested layout rows stay separated
+  // without duplicating descendant rows into the outer table.
+  const ownerTable = cell.closest("table");
+  const rowTexts: string[] = [];
+  for (const nested of nestedTables) {
+    if (nested.parentElement?.closest("table") !== ownerTable) {
+      continue;
+    }
+    const innerRows = getDirectTableRows(nested as HTMLTableElement);
+    for (const innerRow of innerRows) {
+      const innerCells = getDirectRowCells(innerRow)
+        .map((c) => extractTableCellText(c))
+        .filter((txt) => txt.length > 0);
+      if (innerCells.length > 0) {
+        rowTexts.push(innerCells.join("; "));
+      }
+    }
+  }
+  if (rowTexts.length > 0) {
+    return normalizeWhitespace(rowTexts.join(". "));
+  }
+  return stripArticleNoise(extractCleanElementText(cell));
 }
 
 function resolveTableRows(rows: HTMLTableRowElement[]): {
@@ -289,7 +350,7 @@ function resolveTableRows(rows: HTMLTableRowElement[]): {
 
   for (let r = 0; r < rows.length; r += 1) {
     const row = rows[r];
-    const rowCells = Array.from(row.cells);
+    const rowCells = getDirectRowCells(row);
     const values: string[] = [];
     let c = 0;
 
@@ -300,7 +361,7 @@ function resolveTableRows(rows: HTMLTableRowElement[]): {
         c += 1;
       }
 
-      const text = extractCleanElementText(cell);
+      const text = extractTableCellText(cell);
       const colSpan = Math.max(1, Number.parseInt(cell.getAttribute("colspan") ?? "1", 10) || 1);
       const rowSpan = Math.max(1, Number.parseInt(cell.getAttribute("rowspan") ?? "1", 10) || 1);
 
@@ -321,20 +382,42 @@ function resolveTableRows(rows: HTMLTableRowElement[]): {
 
     if (values.length > maxCols) maxCols = values.length;
 
-    const nonEmptyCount = rowCells.length;
-    const isHeaderLike =
-      row.parentElement?.tagName.toUpperCase() === "THEAD" ||
-      (nonEmptyCount > 0 && rowCells.every((cell) => cell.tagName.toUpperCase() === "TH"));
-    const isFullSpanNote =
-      nonEmptyCount === 1 &&
-      (Number.parseInt(rowCells[0].getAttribute("colspan") ?? "1", 10) || 1) >= 2;
+    const rawCellCount = rowCells.length;
+    const inThead = row.parentElement?.tagName.toUpperCase() === "THEAD";
+    const allTh =
+      rawCellCount > 0 && rowCells.every((cell) => cell.tagName.toUpperCase() === "TH");
+    const firstColSpan =
+      rawCellCount > 0
+        ? Math.max(1, Number.parseInt(rowCells[0].getAttribute("colspan") ?? "1", 10) || 1)
+        : 1;
+    const isFullSpanNote = rawCellCount === 1 && firstColSpan >= 2;
+    const isKeyValueRow =
+      rawCellCount === 2 &&
+      rowCells[0].tagName.toUpperCase() === "TH" &&
+      rowCells[1].tagName.toUpperCase() === "TD";
 
-    grid.push({ cells: values, isHeaderLike, isFullSpanNote });
+    grid.push({
+      cells: values,
+      rawCellCount,
+      inThead,
+      allTh,
+      isHeaderLike: inThead || (allTh && !isFullSpanNote),
+      isFullSpanNote,
+      isFullSpanBanner: isFullSpanNote && allTh,
+      isKeyValueRow,
+    });
   }
 
   for (const row of grid) {
     while (row.cells.length < maxCols) {
       row.cells.push("");
+    }
+    if (row.rawCellCount === 1 && maxCols >= 2) {
+      row.isFullSpanNote = true;
+      if (row.allTh) {
+        row.isFullSpanBanner = true;
+        row.isHeaderLike = row.inThead;
+      }
     }
   }
 
@@ -359,7 +442,10 @@ function combineHeaderLabels(headerRows: ResolvedGridRow[], colCount: number): s
 function formatDataRow(row: ResolvedGridRow, headers: string[], rowIndex: number): string {
   if (row.isFullSpanNote) {
     const noteText = normalizeTtsText(row.cells[0] ?? "");
-    return noteText ? `Note: ${noteText}.` : "";
+    if (!noteText) return "";
+    return row.isFullSpanBanner
+      ? ensureTerminalPunctuation(noteText)
+      : `Note: ${ensureTerminalPunctuation(noteText)}`;
   }
   const label = speakCellValue(row.cells[0] ?? "");
   const parts: string[] = [];
@@ -375,12 +461,32 @@ function formatDataRow(row: ResolvedGridRow, headers: string[], rowIndex: number
   return `${headLabel}; ${parts.join(", ")}.`;
 }
 
+function formatKeyValueRow(row: ResolvedGridRow): string {
+  if (row.rawCellCount === 1 || row.isFullSpanNote) {
+    const text = normalizeTtsText(row.cells[0] ?? "");
+    return text ? ensureTerminalPunctuation(text) : "";
+  }
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < row.cells.length; i += 1) {
+    const val = normalizeTtsText(row.cells[i] ?? "");
+    if (val && nonEmpty[nonEmpty.length - 1] !== val) {
+      nonEmpty.push(val);
+    }
+  }
+  if (nonEmpty.length === 0) return "";
+  if (nonEmpty.length === 1) return ensureTerminalPunctuation(nonEmpty[0]);
+  if (nonEmpty.length === 2) {
+    return `${nonEmpty[0]}: ${ensureTerminalPunctuation(nonEmpty[1])}`;
+  }
+  return ensureTerminalPunctuation(nonEmpty.join(", "));
+}
+
 export function tableElementToSpoken(
   table: HTMLTableElement,
   mode: ReadingMode,
   caption: string | null,
 ): { spoken: string; rowCount: number } {
-  const allRows = Array.from(table.rows);
+  const allRows = getDirectTableRows(table);
   if (allRows.length === 0) {
     return {
       spoken: caption ? `Empty table: ${normalizeTtsText(caption)}.` : "Empty table.",
@@ -389,8 +495,41 @@ export function tableElementToSpoken(
   }
 
   const { grid, colCount } = resolveTableRows(allRows);
-  let headerRows = grid.filter((row) => row.isHeaderLike);
-  let bodyRows = grid.filter((row) => !row.isHeaderLike);
+  let headerRows: ResolvedGridRow[] = [];
+  let bodyRows: ResolvedGridRow[] = [];
+
+  // Only treat rows inside <thead> or leading contiguous multi-column <th> rows as column headers.
+  // Full-width <th colspan="2"> banners and mid-table section dividers stay in bodyRows in order.
+  let seenBodyRow = false;
+  for (const row of grid) {
+    if (row.inThead || (!seenBodyRow && row.allTh && !row.isFullSpanBanner)) {
+      headerRows.push(row);
+    } else {
+      if (!row.isFullSpanBanner) {
+        seenBodyRow = true;
+      }
+      bodyRows.push(row);
+    }
+  }
+
+  const tableClass = typeof table.className === "string" ? table.className : table.getAttribute("class") ?? "";
+  const isKeyValueOrInfobox =
+    headerRows.length === 0 &&
+    (INFOBOX_CLASS_RE.test(tableClass) || bodyRows.some((row) => row.isKeyValueRow));
+
+  if (isKeyValueOrInfobox) {
+    const formatted = bodyRows.map(formatKeyValueRow).filter((s) => s.length > 0);
+    const parts: string[] = [];
+    if (caption) {
+      parts.push(ensureTerminalPunctuation(normalizeTtsText(caption)));
+    }
+    const selected = mode === "summary" ? formatted.slice(0, 5) : formatted;
+    parts.push(...selected);
+    return {
+      spoken: normalizeWhitespace(parts.join(" ")),
+      rowCount: formatted.length,
+    };
+  }
 
   // Headerless table fallback (e.g. legacy exported tables with only <td> rows).
   if (headerRows.length === 0 && grid.length >= 2) {
