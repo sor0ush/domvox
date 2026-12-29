@@ -45,3 +45,6 @@ tmp/
 *.xls
 mlruns.db-wal
 mlruns.db-shm
+artifacts/grpo/eval_out/
+artifacts/grpo/logs/
+artifacts/grpo/*.jsonl

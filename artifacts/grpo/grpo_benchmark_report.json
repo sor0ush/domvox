@@ -1,0 +1,1098 @@
+{
+  "recorded_at_iso": "2026-12-29T18:04:46.731309Z",
+  "experiment_name": "domvox-benchmark-grpo",
+  "test_row_count": 185,
+  "judge_model": "openai:/deepseek-ai/DeepSeek-V4.1-Flash",
+  "judge_rubric_uri": "prompts:/judge-rubric/1@aligned-v1",
+  "router_hard_cap_usd": 3.85,
+  "router_spend_total_usd": 2.741352,
+  "mlflow_run_ids": {
+    "grpo-sft-r2-stopped-s205": "1d189e033ffd409ba567b9810a36f603",
+    "grpo-sft-r2-ep1": "2d629d5258af4717850fa29e04ef57be",
+    "grpo-sft-r1-stopped-s195": "508b531442c74588963153d3e3099350",
+    "grpo-sft-r1-ep1": "5ba4aac5c35d42658ac11ead79d9023b",
+    "grpo-sel-r3-ep1": "7ad664d0741a49df88ba7350f0bd83ad",
+    "grpo-base-r4-stopped-s93": "7defaab0bce64f6fa4741cb25b791cb3"
+  },
+  "ranked_grpo_arms": [
+    "grpo-sft-r1-stopped-s195",
+    "grpo-sft-r2-ep1",
+    "grpo-sft-r2-stopped-s205",
+    "grpo-sft-r1-ep1",
+    "grpo-sel-r3-ep1",
+    "grpo-base-r4-stopped-s93"
+  ],
+  "arms": {
+    "naive_js": {
+      "arm_id": "naive_js",
+      "model_artifact_id": "naive-js-baseline-v1",
+      "count": 185,
+      "numeric_parity_rate": 0.9514,
+      "tts_hygiene_rate": 1.0,
+      "length_budget_rate": 1.0,
+      "det_all_passed_rate": 0.9514,
+      "judge_pass_rate": 0.0,
+      "both_passed_rate": 0.0,
+      "mean_numeric_parity_score": 0.997,
+      "p50_latency_ms": 0.397,
+      "p95_latency_ms": 1.706,
+      "avg_word_count": 65.5,
+      "judge_input_tokens": 254137,
+      "judge_output_tokens": 257016,
+      "estimated_judge_cost_usd": 0.243589,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 1.0,
+          "judge_pass_rate": 0.0,
+          "both_passed_rate": 0.0
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.9247,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9247,
+          "judge_pass_rate": 0.0,
+          "both_passed_rate": 0.0
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.96,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.96,
+          "judge_pass_rate": 0.0,
+          "both_passed_rate": 0.0
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.9477,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9477,
+          "judge_pass_rate": 0.0,
+          "both_passed_rate": 0.0
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.9688,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9688,
+          "judge_pass_rate": 0.0,
+          "both_passed_rate": 0.0
+        }
+      }
+    },
+    "base_qwen3.5_0.8b": {
+      "arm_id": "base_qwen3.5_0.8b",
+      "model_artifact_id": "base:Qwen/Qwen3.5-0.8B",
+      "count": 185,
+      "numeric_parity_rate": 0.4703,
+      "tts_hygiene_rate": 0.9622,
+      "length_budget_rate": 0.9243,
+      "det_all_passed_rate": 0.4216,
+      "judge_pass_rate": 0.1838,
+      "both_passed_rate": 0.1622,
+      "mean_numeric_parity_score": 0.812,
+      "p50_latency_ms": 4553.07,
+      "p95_latency_ms": 21221.888,
+      "avg_word_count": 106.3,
+      "judge_input_tokens": 255477,
+      "judge_output_tokens": 385855,
+      "estimated_judge_cost_usd": 0.340487,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 0.7857,
+          "tts_hygiene_rate": 0.9524,
+          "length_budget_rate": 0.9524,
+          "det_all_passed_rate": 0.7143,
+          "judge_pass_rate": 0.0,
+          "both_passed_rate": 0.0
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.3333,
+          "tts_hygiene_rate": 0.9677,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.3011,
+          "judge_pass_rate": 0.2258,
+          "both_passed_rate": 0.2258
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.46,
+          "tts_hygiene_rate": 0.96,
+          "length_budget_rate": 0.76,
+          "det_all_passed_rate": 0.4,
+          "judge_pass_rate": 0.26,
+          "both_passed_rate": 0.18
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.4706,
+          "tts_hygiene_rate": 0.9869,
+          "length_budget_rate": 0.9281,
+          "det_all_passed_rate": 0.4444,
+          "judge_pass_rate": 0.1961,
+          "both_passed_rate": 0.1765
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.4688,
+          "tts_hygiene_rate": 0.8438,
+          "length_budget_rate": 0.9062,
+          "det_all_passed_rate": 0.3125,
+          "judge_pass_rate": 0.125,
+          "both_passed_rate": 0.0938
+        }
+      }
+    },
+    "finetuned_onnx": {
+      "arm_id": "finetuned_onnx",
+      "model_artifact_id": "onnx:<hf-user>/domvox-qwen3.5-0.8b-onnx@q4f16",
+      "count": 185,
+      "numeric_parity_rate": 0.8973,
+      "tts_hygiene_rate": 1.0,
+      "length_budget_rate": 0.9622,
+      "det_all_passed_rate": 0.8649,
+      "judge_pass_rate": 0.6865,
+      "both_passed_rate": 0.6595,
+      "mean_numeric_parity_score": 0.9752,
+      "p50_latency_ms": 1627.15,
+      "p95_latency_ms": 4767.428,
+      "avg_word_count": 104.3,
+      "judge_input_tokens": 252859,
+      "judge_output_tokens": 486213,
+      "estimated_judge_cost_usd": 0.415232,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 0.9762,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9762,
+          "judge_pass_rate": 0.6429,
+          "both_passed_rate": 0.6429
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.8602,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.8602,
+          "judge_pass_rate": 0.7957,
+          "both_passed_rate": 0.7742
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.9,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.86,
+          "det_all_passed_rate": 0.78,
+          "judge_pass_rate": 0.52,
+          "both_passed_rate": 0.46
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.9412,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9673,
+          "det_all_passed_rate": 0.9085,
+          "judge_pass_rate": 0.7516,
+          "both_passed_rate": 0.7255
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.6875,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9375,
+          "det_all_passed_rate": 0.6562,
+          "judge_pass_rate": 0.375,
+          "both_passed_rate": 0.3438
+        }
+      }
+    },
+    "teacher_frontier": {
+      "arm_id": "teacher_frontier",
+      "model_artifact_id": "teacher:zai-org/GLM-5.4",
+      "count": 185,
+      "numeric_parity_rate": 0.9946,
+      "tts_hygiene_rate": 1.0,
+      "length_budget_rate": 1.0,
+      "det_all_passed_rate": 0.9946,
+      "judge_pass_rate": 0.9243,
+      "both_passed_rate": 0.9189,
+      "mean_numeric_parity_score": 0.9996,
+      "p50_latency_ms": 3102.1,
+      "p95_latency_ms": 9752.392,
+      "avg_word_count": 115.5,
+      "judge_input_tokens": 256400,
+      "judge_output_tokens": 534305,
+      "estimated_judge_cost_usd": 0.452009,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 1.0,
+          "judge_pass_rate": 0.7381,
+          "both_passed_rate": 0.7381
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.9892,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9892,
+          "judge_pass_rate": 0.9892,
+          "both_passed_rate": 0.9785
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 1.0,
+          "judge_pass_rate": 0.96,
+          "both_passed_rate": 0.96
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.9935,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9935,
+          "judge_pass_rate": 0.9477,
+          "both_passed_rate": 0.9412
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 1.0,
+          "judge_pass_rate": 0.8125,
+          "both_passed_rate": 0.8125
+        }
+      }
+    },
+    "grpo-sft-r2-stopped-s205": {
+      "arm_id": "grpo-sft-r2-stopped-s205",
+      "model_artifact_id": "onnx:Sor0ush/domvox-qwen3.5-0.8b-grpo-sft-r2@stopped-s205:q4",
+      "count": 185,
+      "numeric_parity_rate": 0.9622,
+      "tts_hygiene_rate": 0.9892,
+      "length_budget_rate": 0.9892,
+      "det_all_passed_rate": 0.9405,
+      "judge_pass_rate": 0.7135,
+      "both_passed_rate": 0.7081,
+      "mean_numeric_parity_score": 0.9952,
+      "p50_latency_ms": 15035.72,
+      "p95_latency_ms": 38564.916,
+      "avg_word_count": 102.8,
+      "judge_input_tokens": 258796,
+      "judge_output_tokens": 553956,
+      "estimated_judge_cost_usd": 0.467226,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 0.9524,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9524,
+          "judge_pass_rate": 0.6429,
+          "both_passed_rate": 0.6429
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.9462,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9462,
+          "judge_pass_rate": 0.871,
+          "both_passed_rate": 0.871
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.96,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.96,
+          "det_all_passed_rate": 0.92,
+          "judge_pass_rate": 0.48,
+          "both_passed_rate": 0.46
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.9804,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9935,
+          "det_all_passed_rate": 0.9739,
+          "judge_pass_rate": 0.7778,
+          "both_passed_rate": 0.7778
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.875,
+          "tts_hygiene_rate": 0.9375,
+          "length_budget_rate": 0.9688,
+          "det_all_passed_rate": 0.7812,
+          "judge_pass_rate": 0.4062,
+          "both_passed_rate": 0.375
+        }
+      }
+    },
+    "grpo-sft-r2-ep1": {
+      "arm_id": "grpo-sft-r2-ep1",
+      "model_artifact_id": "onnx:Sor0ush/domvox-qwen3.5-0.8b-grpo-sft-r2@epoch-1:q4",
+      "count": 185,
+      "numeric_parity_rate": 0.9568,
+      "tts_hygiene_rate": 0.9946,
+      "length_budget_rate": 0.9784,
+      "det_all_passed_rate": 0.9351,
+      "judge_pass_rate": 0.7351,
+      "both_passed_rate": 0.7189,
+      "mean_numeric_parity_score": 0.9966,
+      "p50_latency_ms": 18191.62,
+      "p95_latency_ms": 56650.146,
+      "avg_word_count": 104.9,
+      "judge_input_tokens": 258159,
+      "judge_output_tokens": 585422,
+      "estimated_judge_cost_usd": 0.490698,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 0.9762,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9762,
+          "judge_pass_rate": 0.6905,
+          "both_passed_rate": 0.6667
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.957,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.957,
+          "judge_pass_rate": 0.8495,
+          "both_passed_rate": 0.8495
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.92,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.92,
+          "det_all_passed_rate": 0.86,
+          "judge_pass_rate": 0.56,
+          "both_passed_rate": 0.52
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.9673,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9869,
+          "det_all_passed_rate": 0.9542,
+          "judge_pass_rate": 0.7974,
+          "both_passed_rate": 0.7908
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.9062,
+          "tts_hygiene_rate": 0.9688,
+          "length_budget_rate": 0.9375,
+          "det_all_passed_rate": 0.8438,
+          "judge_pass_rate": 0.4375,
+          "both_passed_rate": 0.375
+        }
+      }
+    },
+    "grpo-sft-r1-stopped-s195": {
+      "arm_id": "grpo-sft-r1-stopped-s195",
+      "model_artifact_id": "onnx:Sor0ush/domvox-qwen3.5-0.8b-grpo-sft-r1@stopped-s195:q4",
+      "count": 185,
+      "numeric_parity_rate": 0.9622,
+      "tts_hygiene_rate": 1.0,
+      "length_budget_rate": 0.9568,
+      "det_all_passed_rate": 0.9189,
+      "judge_pass_rate": 0.7622,
+      "both_passed_rate": 0.7405,
+      "mean_numeric_parity_score": 0.9975,
+      "p50_latency_ms": 14635.31,
+      "p95_latency_ms": 36490.042,
+      "avg_word_count": 103.8,
+      "judge_input_tokens": 255935,
+      "judge_output_tokens": 501436,
+      "estimated_judge_cost_usd": 0.427264,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 1.0,
+          "judge_pass_rate": 0.6667,
+          "both_passed_rate": 0.6667
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.9677,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9677,
+          "judge_pass_rate": 0.8925,
+          "both_passed_rate": 0.8817
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.92,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.84,
+          "det_all_passed_rate": 0.76,
+          "judge_pass_rate": 0.6,
+          "both_passed_rate": 0.54
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.9673,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9608,
+          "det_all_passed_rate": 0.9281,
+          "judge_pass_rate": 0.8105,
+          "both_passed_rate": 0.7843
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.9375,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9375,
+          "det_all_passed_rate": 0.875,
+          "judge_pass_rate": 0.5312,
+          "both_passed_rate": 0.5312
+        }
+      }
+    },
+    "grpo-sft-r1-ep1": {
+      "arm_id": "grpo-sft-r1-ep1",
+      "model_artifact_id": "onnx:Sor0ush/domvox-qwen3.5-0.8b-grpo-sft-r1@epoch-1:q4",
+      "count": 185,
+      "numeric_parity_rate": 0.9351,
+      "tts_hygiene_rate": 1.0,
+      "length_budget_rate": 0.9622,
+      "det_all_passed_rate": 0.9027,
+      "judge_pass_rate": 0.6865,
+      "both_passed_rate": 0.6649,
+      "mean_numeric_parity_score": 0.9957,
+      "p50_latency_ms": 24501.91,
+      "p95_latency_ms": 59736.298,
+      "avg_word_count": 104.2,
+      "judge_input_tokens": 259208,
+      "judge_output_tokens": 497227,
+      "estimated_judge_cost_usd": 0.424762,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 1.0,
+          "judge_pass_rate": 0.6429,
+          "both_passed_rate": 0.6429
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.9462,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.9462,
+          "judge_pass_rate": 0.828,
+          "both_passed_rate": 0.8172
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.86,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.86,
+          "det_all_passed_rate": 0.74,
+          "judge_pass_rate": 0.46,
+          "both_passed_rate": 0.4
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.9542,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9673,
+          "det_all_passed_rate": 0.9281,
+          "judge_pass_rate": 0.732,
+          "both_passed_rate": 0.7059
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.8438,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9375,
+          "det_all_passed_rate": 0.7812,
+          "judge_pass_rate": 0.4688,
+          "both_passed_rate": 0.4688
+        }
+      }
+    },
+    "grpo-sel-r3-ep1": {
+      "arm_id": "grpo-sel-r3-ep1",
+      "model_artifact_id": "onnx:Sor0ush/domvox-qwen3.5-0.8b-grpo-sel-r3@epoch-1:q4",
+      "count": 185,
+      "numeric_parity_rate": 0.8703,
+      "tts_hygiene_rate": 1.0,
+      "length_budget_rate": 0.9459,
+      "det_all_passed_rate": 0.8324,
+      "judge_pass_rate": 0.6378,
+      "both_passed_rate": 0.6108,
+      "mean_numeric_parity_score": 0.9912,
+      "p50_latency_ms": 15374.51,
+      "p95_latency_ms": 37479.57,
+      "avg_word_count": 117.7,
+      "judge_input_tokens": 262279,
+      "judge_output_tokens": 507318,
+      "estimated_judge_cost_usd": 0.432944,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 1.0,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 1.0,
+          "judge_pass_rate": 0.6667,
+          "both_passed_rate": 0.6667
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.871,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9892,
+          "det_all_passed_rate": 0.8602,
+          "judge_pass_rate": 0.7419,
+          "both_passed_rate": 0.7097
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.76,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.82,
+          "det_all_passed_rate": 0.64,
+          "judge_pass_rate": 0.42,
+          "both_passed_rate": 0.38
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.8889,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9477,
+          "det_all_passed_rate": 0.8562,
+          "judge_pass_rate": 0.6928,
+          "both_passed_rate": 0.6667
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.7812,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9375,
+          "det_all_passed_rate": 0.7188,
+          "judge_pass_rate": 0.375,
+          "both_passed_rate": 0.3438
+        }
+      }
+    },
+    "grpo-base-r4-stopped-s93": {
+      "arm_id": "grpo-base-r4-stopped-s93",
+      "model_artifact_id": "onnx:Sor0ush/domvox-qwen3.5-0.8b-grpo-base-r4@stopped-s93:q4",
+      "count": 185,
+      "numeric_parity_rate": 0.8216,
+      "tts_hygiene_rate": 0.9838,
+      "length_budget_rate": 0.8595,
+      "det_all_passed_rate": 0.6865,
+      "judge_pass_rate": 0.1784,
+      "both_passed_rate": 0.1784,
+      "mean_numeric_parity_score": 0.9581,
+      "p50_latency_ms": 18085.07,
+      "p95_latency_ms": 50247.234,
+      "avg_word_count": 146.2,
+      "judge_input_tokens": 270030,
+      "judge_output_tokens": 509433,
+      "estimated_judge_cost_usd": 0.436081,
+      "by_kind_mode": {
+        "math_detailed": {
+          "count": 42,
+          "numeric_parity_rate": 0.9286,
+          "tts_hygiene_rate": 0.9286,
+          "length_budget_rate": 1.0,
+          "det_all_passed_rate": 0.8571,
+          "judge_pass_rate": 0.0238,
+          "both_passed_rate": 0.0238
+        },
+        "table_detailed": {
+          "count": 93,
+          "numeric_parity_rate": 0.7419,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.9785,
+          "det_all_passed_rate": 0.7204,
+          "judge_pass_rate": 0.2688,
+          "both_passed_rate": 0.2688
+        },
+        "table_summary": {
+          "count": 50,
+          "numeric_parity_rate": 0.88,
+          "tts_hygiene_rate": 1.0,
+          "length_budget_rate": 0.52,
+          "det_all_passed_rate": 0.48,
+          "judge_pass_rate": 0.14,
+          "both_passed_rate": 0.14
+        }
+      },
+      "by_cohort": {
+        "generated_holdout": {
+          "count": 153,
+          "numeric_parity_rate": 0.8366,
+          "tts_hygiene_rate": 0.9935,
+          "length_budget_rate": 0.8693,
+          "det_all_passed_rate": 0.7124,
+          "judge_pass_rate": 0.2026,
+          "both_passed_rate": 0.2026
+        },
+        "starter_holdout": {
+          "count": 32,
+          "numeric_parity_rate": 0.75,
+          "tts_hygiene_rate": 0.9375,
+          "length_budget_rate": 0.8125,
+          "det_all_passed_rate": 0.5625,
+          "judge_pass_rate": 0.0625,
+          "both_passed_rate": 0.0625
+        }
+      }
+    }
+  },
+  "paired_vs_sft": {
+    "grpo-sft-r2-stopped-s205": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.7135,
+        "baseline_rate": 0.6865,
+        "delta": 0.027,
+        "candidate_only_pass": 32,
+        "baseline_only_pass": 27,
+        "mcnemar_exact_p": 0.602923
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.9622,
+        "baseline_rate": 0.8973,
+        "delta": 0.0649,
+        "candidate_only_pass": 14,
+        "baseline_only_pass": 2,
+        "mcnemar_exact_p": 0.004181
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.7081,
+        "baseline_rate": 0.6595,
+        "delta": 0.0486,
+        "candidate_only_pass": 32,
+        "baseline_only_pass": 23,
+        "mcnemar_exact_p": 0.28061
+      }
+    },
+    "grpo-sft-r2-ep1": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.7351,
+        "baseline_rate": 0.6865,
+        "delta": 0.0486,
+        "candidate_only_pass": 30,
+        "baseline_only_pass": 21,
+        "mcnemar_exact_p": 0.262438
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.9568,
+        "baseline_rate": 0.8973,
+        "delta": 0.0595,
+        "candidate_only_pass": 15,
+        "baseline_only_pass": 4,
+        "mcnemar_exact_p": 0.019211
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.7189,
+        "baseline_rate": 0.6595,
+        "delta": 0.0595,
+        "candidate_only_pass": 30,
+        "baseline_only_pass": 19,
+        "mcnemar_exact_p": 0.152408
+      }
+    },
+    "grpo-sft-r1-stopped-s195": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.7622,
+        "baseline_rate": 0.6865,
+        "delta": 0.0757,
+        "candidate_only_pass": 29,
+        "baseline_only_pass": 15,
+        "mcnemar_exact_p": 0.048767
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.9622,
+        "baseline_rate": 0.8973,
+        "delta": 0.0649,
+        "candidate_only_pass": 15,
+        "baseline_only_pass": 3,
+        "mcnemar_exact_p": 0.007538
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.7405,
+        "baseline_rate": 0.6595,
+        "delta": 0.0811,
+        "candidate_only_pass": 28,
+        "baseline_only_pass": 13,
+        "mcnemar_exact_p": 0.027533
+      }
+    },
+    "grpo-sft-r1-ep1": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.6865,
+        "baseline_rate": 0.6865,
+        "delta": 0.0,
+        "candidate_only_pass": 23,
+        "baseline_only_pass": 23,
+        "mcnemar_exact_p": 1.0
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.9351,
+        "baseline_rate": 0.8973,
+        "delta": 0.0378,
+        "candidate_only_pass": 12,
+        "baseline_only_pass": 5,
+        "mcnemar_exact_p": 0.143463
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.6649,
+        "baseline_rate": 0.6595,
+        "delta": 0.0054,
+        "candidate_only_pass": 21,
+        "baseline_only_pass": 20,
+        "mcnemar_exact_p": 1.0
+      }
+    },
+    "grpo-sel-r3-ep1": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.6378,
+        "baseline_rate": 0.6865,
+        "delta": -0.0486,
+        "candidate_only_pass": 24,
+        "baseline_only_pass": 33,
+        "mcnemar_exact_p": 0.289244
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.8703,
+        "baseline_rate": 0.8973,
+        "delta": -0.027,
+        "candidate_only_pass": 11,
+        "baseline_only_pass": 16,
+        "mcnemar_exact_p": 0.442068
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.6108,
+        "baseline_rate": 0.6595,
+        "delta": -0.0486,
+        "candidate_only_pass": 23,
+        "baseline_only_pass": 32,
+        "mcnemar_exact_p": 0.28061
+      }
+    },
+    "grpo-base-r4-stopped-s93": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.1784,
+        "baseline_rate": 0.6865,
+        "delta": -0.5081,
+        "candidate_only_pass": 5,
+        "baseline_only_pass": 99,
+        "mcnemar_exact_p": 0.0
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.8216,
+        "baseline_rate": 0.8973,
+        "delta": -0.0757,
+        "candidate_only_pass": 13,
+        "baseline_only_pass": 27,
+        "mcnemar_exact_p": 0.038477
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.1784,
+        "baseline_rate": 0.6595,
+        "delta": -0.4811,
+        "candidate_only_pass": 5,
+        "baseline_only_pass": 94,
+        "mcnemar_exact_p": 0.0
+      }
+    }
+  },
+  "paired_vs_base": {
+    "grpo-sft-r2-stopped-s205": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.7135,
+        "baseline_rate": 0.1838,
+        "delta": 0.5297,
+        "candidate_only_pass": 100,
+        "baseline_only_pass": 2,
+        "mcnemar_exact_p": 0.0
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.9622,
+        "baseline_rate": 0.4703,
+        "delta": 0.4919,
+        "candidate_only_pass": 93,
+        "baseline_only_pass": 2,
+        "mcnemar_exact_p": 0.0
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.7081,
+        "baseline_rate": 0.1622,
+        "delta": 0.5459,
+        "candidate_only_pass": 102,
+        "baseline_only_pass": 1,
+        "mcnemar_exact_p": 0.0
+      }
+    },
+    "grpo-sft-r2-ep1": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.7351,
+        "baseline_rate": 0.1838,
+        "delta": 0.5514,
+        "candidate_only_pass": 106,
+        "baseline_only_pass": 4,
+        "mcnemar_exact_p": 0.0
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.9568,
+        "baseline_rate": 0.4703,
+        "delta": 0.4865,
+        "candidate_only_pass": 93,
+        "baseline_only_pass": 3,
+        "mcnemar_exact_p": 0.0
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.7189,
+        "baseline_rate": 0.1622,
+        "delta": 0.5568,
+        "candidate_only_pass": 107,
+        "baseline_only_pass": 4,
+        "mcnemar_exact_p": 0.0
+      }
+    },
+    "grpo-sft-r1-stopped-s195": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.7622,
+        "baseline_rate": 0.1838,
+        "delta": 0.5784,
+        "candidate_only_pass": 109,
+        "baseline_only_pass": 2,
+        "mcnemar_exact_p": 0.0
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.9622,
+        "baseline_rate": 0.4703,
+        "delta": 0.4919,
+        "candidate_only_pass": 92,
+        "baseline_only_pass": 1,
+        "mcnemar_exact_p": 0.0
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.7405,
+        "baseline_rate": 0.1622,
+        "delta": 0.5784,
+        "candidate_only_pass": 108,
+        "baseline_only_pass": 1,
+        "mcnemar_exact_p": 0.0
+      }
+    },
+    "grpo-sft-r1-ep1": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.6865,
+        "baseline_rate": 0.1838,
+        "delta": 0.5027,
+        "candidate_only_pass": 97,
+        "baseline_only_pass": 4,
+        "mcnemar_exact_p": 0.0
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.9351,
+        "baseline_rate": 0.4703,
+        "delta": 0.4649,
+        "candidate_only_pass": 89,
+        "baseline_only_pass": 3,
+        "mcnemar_exact_p": 0.0
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.6649,
+        "baseline_rate": 0.1622,
+        "delta": 0.5027,
+        "candidate_only_pass": 95,
+        "baseline_only_pass": 2,
+        "mcnemar_exact_p": 0.0
+      }
+    },
+    "grpo-sel-r3-ep1": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.6378,
+        "baseline_rate": 0.1838,
+        "delta": 0.4541,
+        "candidate_only_pass": 91,
+        "baseline_only_pass": 7,
+        "mcnemar_exact_p": 0.0
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.8703,
+        "baseline_rate": 0.4703,
+        "delta": 0.4,
+        "candidate_only_pass": 81,
+        "baseline_only_pass": 7,
+        "mcnemar_exact_p": 0.0
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.6108,
+        "baseline_rate": 0.1622,
+        "delta": 0.4486,
+        "candidate_only_pass": 90,
+        "baseline_only_pass": 7,
+        "mcnemar_exact_p": 0.0
+      }
+    },
+    "grpo-base-r4-stopped-s93": {
+      "judge_pass_rate": {
+        "n": 185,
+        "candidate_rate": 0.1784,
+        "baseline_rate": 0.1838,
+        "delta": -0.0054,
+        "candidate_only_pass": 19,
+        "baseline_only_pass": 20,
+        "mcnemar_exact_p": 1.0
+      },
+      "numeric_parity_rate": {
+        "n": 185,
+        "candidate_rate": 0.8216,
+        "baseline_rate": 0.4703,
+        "delta": 0.3514,
+        "candidate_only_pass": 70,
+        "baseline_only_pass": 5,
+        "mcnemar_exact_p": 0.0
+      },
+      "both_passed_rate": {
+        "n": 185,
+        "candidate_rate": 0.1784,
+        "baseline_rate": 0.1622,
+        "delta": 0.0162,
+        "candidate_only_pass": 19,
+        "baseline_only_pass": 16,
+        "mcnemar_exact_p": 0.735879
+      }
+    }
+  },
+  "recommendations": [
+    {
+      "tier": "Recommended Default",
+      "arm_id": "grpo-sft-r1-stopped-s195",
+      "reason": "Highest overall Both Passed (74.05% vs SFT 65.95%), Judge 76.22%, NP 96.22%, ~667 MB q4 browser bundle."
+    }
+  ],
+  "seeds_registry": {
+    "grpo-base-r4": {
+      "run_id": "grpo-base-r4",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-base-r4",
+      "codename": "cobalt-signal",
+      "seed": 4230606,
+      "config_summary": "init=base train=lora(r=32,a=64) lr=3.0e-5 beta=0.01 temp=0.85 G=8 steps=93/110(ep=0.85) reward=balanced",
+      "created_at_iso": "2026-12-29T10:34:56.888329Z"
+    },
+    "grpo-champ-r5": {
+      "run_id": "grpo-champ-r5",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-champ-r5",
+      "codename": "cobalt-sonnet",
+      "seed": 15833767,
+      "config_summary": "reserve replicate seed of winning configuration (multi-seed reproducibility)",
+      "created_at_iso": "2026-12-29T10:34:56.916535Z"
+    },
+    "grpo-sel-r3": {
+      "run_id": "grpo-sel-r3",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-sel-r3",
+      "codename": "prism-prelude",
+      "seed": 69892761,
+      "config_summary": "init=sft train=selective-linear(150) lr=1.5e-6 beta=0.03 temp=0.8 G=8 steps=110/110(ep=1) reward=balanced",
+      "created_at_iso": "2026-12-29T10:34:56.849711Z"
+    },
+    "grpo-sft-r1": {
+      "run_id": "grpo-sft-r1",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-sft-r1",
+      "codename": "silver-signal",
+      "seed": 20370152,
+      "config_summary": "init=sft train=lora(r=16,a=32) lr=1.5e-5 beta=0.04 temp=0.8 G=8 steps=195/220(ep=1.77) reward=balanced",
+      "created_at_iso": "2026-12-29T10:34:56.784318Z"
+    },
+    "grpo-sft-r2": {
+      "run_id": "grpo-sft-r2",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-sft-r2",
+      "codename": "indigo-canvas",
+      "seed": 56723787,
+      "config_summary": "init=sft train=lora(r=32,a=64) lr=2.0e-5 beta=0.015 temp=0.9 G=8 steps=205/220(ep=1.86) reward=bold",
+      "created_at_iso": "2026-12-29T10:34:56.812092Z"
+    }
+  }
+}

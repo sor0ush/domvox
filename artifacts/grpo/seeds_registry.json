@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "generator": "secrets.randbelow",
+  "range": [
+    100000,
+    99999999
+  ],
+  "updated_at_iso": "2026-12-29T10:34:56.916535Z",
+  "runs": {
+    "grpo-base-r4": {
+      "run_id": "grpo-base-r4",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-base-r4",
+      "codename": "cobalt-signal",
+      "seed": 4230606,
+      "config_summary": "init=base train=lora(r=32,a=64) lr=3.0e-5 beta=0.01 temp=0.85 G=8 steps=93/110(ep=0.85) reward=balanced",
+      "created_at_iso": "2026-12-29T10:34:56.888329Z"
+    },
+    "grpo-champ-r5": {
+      "run_id": "grpo-champ-r5",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-champ-r5",
+      "codename": "cobalt-sonnet",
+      "seed": 15833767,
+      "config_summary": "reserve replicate seed of winning configuration (multi-seed reproducibility)",
+      "created_at_iso": "2026-12-29T10:34:56.916535Z"
+    },
+    "grpo-sel-r3": {
+      "run_id": "grpo-sel-r3",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-sel-r3",
+      "codename": "prism-prelude",
+      "seed": 69892761,
+      "config_summary": "init=sft train=selective-linear(150) lr=1.5e-6 beta=0.03 temp=0.8 G=8 steps=110/110(ep=1) reward=balanced",
+      "created_at_iso": "2026-12-29T10:34:56.849711Z"
+    },
+    "grpo-sft-r1": {
+      "run_id": "grpo-sft-r1",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-sft-r1",
+      "codename": "silver-signal",
+      "seed": 20370152,
+      "config_summary": "init=sft train=lora(r=16,a=32) lr=1.5e-5 beta=0.04 temp=0.8 G=8 steps=195/220(ep=1.77) reward=balanced",
+      "created_at_iso": "2026-12-29T10:34:56.784318Z"
+    },
+    "grpo-sft-r2": {
+      "run_id": "grpo-sft-r2",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-sft-r2",
+      "codename": "indigo-canvas",
+      "seed": 56723787,
+      "config_summary": "init=sft train=lora(r=32,a=64) lr=2.0e-5 beta=0.015 temp=0.9 G=8 steps=205/220(ep=1.86) reward=bold",
+      "created_at_iso": "2026-12-29T10:34:56.812092Z"
+    }
+  }
+}
