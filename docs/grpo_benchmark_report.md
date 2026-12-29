@@ -61,6 +61,26 @@
 - **Lor compute:** `$23.43` spent (`$1.63` remaining of `$25.06`); both cloud VMs (1× A100-80GB training VM and 24 vCPU evaluation VM) deleted after use.
 - **Router API spend:** `$2.7414` total (`$0.0624` OOD teacher HTML batch + `$2.6790` across 6 full `185`-row `DeepSeek-V4.1-Flash` Judge evaluations; hard cap `$3.85`).
 
+## Notes: Metrics Legend (`J / NP`), Stop Reason & Stage-2 Continuation
+
+### Metrics Legend (`J / NP`)
+- **`J` (Judge `spoken_clarity` pass rate):** Percentage of outputs approved by the calibrated cross-family LLM judge (`DeepSeek-V4.1-Flash`) for natural, clear, faithful, TTS-ready spoken prose.
+- **`NP` (`numeric_parity` pass rate):** Percentage of outputs passing the deterministic Python verifier (`packages/eval_pipeline/verifiers.py`) verifying numbers, units, percentages, and magnitudes from the source HTML without omissions or hallucinations.
+- Example: `53.1% / 93.8%` on `starter_holdout` for `grpo-sft-r1-stopped-s195` means `53.1%` passed Judge clarity and `93.8%` passed numeric parity (vs `naive_js` at `0.0% / 96.9%`, which reads numbers mechanically but fails spoken clarity completely).
+
+### Why `grpo-sft-r1-stopped-s195` Stopped
+- `grpo-sft-r1-stopped-s195` did **not** stop because it degraded. The `-stopped-s195` suffix reflects hitting the upfront `--time-budget-min 115` wall-clock cap at step `195 / 220` (`1.77` epochs) to preserve Lor credits for Models 2–4.
+- Training reward climbed steadily (`0.8814` steps 1–10 → `0.9091` steps 100–110 → `0.9268` steps 186–195; `kl = 0.0273`), and held-out T-19 improved sharply from `epoch-1` (`68.65%` J / `93.51%` NP / `66.49%` Both) to `stopped-s195` (`76.22%` J / `96.22%` NP / `74.05%` Both).
+- By contrast, `grpo-sft-r2` (`bold`, `beta=0.015`) peaked at `epoch-1` (`73.51%` J / `71.89%` Both) and drifted slightly by step `205` (`71.35%` J / `70.81%` Both; `kl = 0.1480`), so `epoch-1` was promoted to `main` on that repo.
+
+### Clean Stage-2 Continuation (Without Starting From Scratch)
+Because every GRPO repo publishes the full merged BF16 `model.safetensors` (`873.4M` params, `488` tensors) alongside the browser `q4` ONNX files, training can continue cleanly from `Sor0ush/domvox-qwen3.5-0.8b-grpo-sft-r1` (`main` or any preserved branch) with zero quantization loss:
+1. **Load published BF16 weights directly:** `_load_text_causal_lm()` in `packages/grpo/train_grpo_lor.py` already unwraps `config.text_config` from `Qwen3_5ForConditionalGeneration`. Adding a small `--init-from-repo` flag loads `model.safetensors`, `config.json`, and tokenizer files straight from HF Hub, then attaches a fresh LoRA (`r=16, a=32`).
+2. **Use gentler Stage-2 trust-region settings:** Lower LR to `5e-6`–`8e-6` (from `1.5e-5`), keep `beta=0.04`–`0.06`, and run `1` epoch (`110` steps) with a new random seed. Merging into `model.safetensors` re-anchors GRPO's KL reference policy $\pi_{\text{ref}}$ to `s195` and resets Adam moments cleanly.
+3. **Add fresh targeted prompts:** Mix in `300`–`500` new OOD / `table_summary` prompts targeting remaining gaps (`starter_holdout` `53.1%` J, `table_summary` `60.0%` J) rather than looping only over the original `884`-prompt pool.
+4. **Reuse dual-format export unchanged:** `packages/grpo/export_bundle.py` extracts the 150 final linear matrices and writes both updated BF16 `model.safetensors` and the `666.36 MB` `q4` ONNX-OPT browser bundle automatically.
+5. **Exact mid-run resume on Modal:** On Modal (`domvox-vol`), enable `save_strategy="steps"` to persist `adapter_model.safetensors`, `optimizer.pt`, `scheduler.pt`, and `trainer_state.json` on `/vol` for exact `trainer.train(resume_from_checkpoint=True)` continuation without resetting optimizer state or $\pi_{\text{ref}}$.
+
 ## Creative Random Seed Registry
 
 | Run ID | Codename | Seed | Config |
