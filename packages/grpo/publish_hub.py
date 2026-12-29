@@ -127,7 +127,16 @@ def _render_final_model_card(
         "| Arm | Judge `spoken_clarity` | `numeric_parity` | Both Passed | `starter_holdout` Judge |\n"
         "|---|---:|---:|---:|---:|\n"
         + "\n".join(table_rows)
-        + "\n\n## Browser Usage (Transformers.js v4)\n\n"
+        + "\n\n## Metrics & Stage-2 Continuation\n\n"
+        "- **`J / NP`:** `J` = calibrated `DeepSeek-V4.1-Flash` Judge `spoken_clarity` pass rate; "
+        "`NP` = deterministic `numeric_parity` verifier pass rate.\n"
+        "- **Stop reason (`stopped-s195`):** `grpo-sft-r1-stopped-s195` stopped at the upfront 115-minute wall-clock cap "
+        "while still improving (`0.8814 -> 0.9091 -> 0.9268`, `kl=0.0273`), not due to degradation.\n"
+        "- **Continuing training:** Warm-start directly from the merged BF16 `model.safetensors` with a fresh LoRA "
+        "(`r=16, a=32`), lower LR (`5e-6`–`8e-6`), and `beta=0.04`–`0.06` plus fresh OOD/`table_summary` prompts. "
+        f"See [`{namespace}/{DEFAULT_GRPO_BENCHMARK_DATASET_NAME}`](https://huggingface.co/datasets/{namespace}/{DEFAULT_GRPO_BENCHMARK_DATASET_NAME}) "
+        "for the full ablation report and Stage-2 continuation guide.\n"
+        "\n## Browser Usage (Transformers.js v4)\n\n"
         "```js\n"
         'import { AutoModelForCausalLM, AutoTokenizer } from "@huggingface/transformers";\n\n'
         f'const modelId = "{model_id}";\n'
@@ -254,8 +263,10 @@ def publish_all(
             encoding="utf-8",
         )
         assert_file_is_pii_safe(ds_readme)
+        assert_file_is_pii_safe(report_md)
         ops = [
             CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=str(ds_readme)),
+            CommitOperationAdd(path_in_repo="grpo_benchmark_report.md", path_or_fileobj=str(report_md)),
             CommitOperationAdd(path_in_repo="grpo_benchmark_report.json", path_or_fileobj=str(report_json)),
             CommitOperationAdd(path_in_repo="seeds_registry.json", path_or_fileobj=str(seeds_path)),
             CommitOperationAdd(path_in_repo="data/grpo_train_pool.jsonl", path_or_fileobj=str(pool_path)),
@@ -290,12 +301,31 @@ def publish_all(
     slug = collection.slug
     sft_repo_id = f"{namespace}/{DEFAULT_SFT_REPO_NAME}"
     traces_repo_id = f"{namespace}/{DEFAULT_DATASET_REPO_NAME}"
-    api.add_collection_item(slug, sft_repo_id, "model", note="SFT baseline (untouched · Judge 68.65%, NP 89.73%)", exists_ok=True)
+    desired_items: list[tuple[str, str, str]] = [
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-sft-r1", "model", "#1 Recommended · stopped-s195 (cap, still rising) · J 76.2%, NP 96.2%, Both 74.1%"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-sft-r2", "model", "#2 Runner-Up · epoch-1 promoted · J 73.5%, NP 95.7%, Both 71.9%"),
+        (sft_repo_id, "model", "SFT baseline (untouched · J 68.7%, NP 89.7%, Both 66.0%)"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-sel-r3", "model", "Ablation: selective-linear 150 (lr=1.5e-6) · J 63.8%, NP 87.0%, Both 61.1%"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-base-r4", "model", "Ablation: cold-start RLVR from base · J 17.8%, NP 82.2% (+35.1 vs base)"),
+        (bench_repo_id, "dataset", "Full GRPO report, J/NP legend, ablations & BF16 Stage-2 continuation guide"),
+        (traces_repo_id, "dataset", "Multi-teacher verified SFT/eval traces (1,220/152/185, untouched)"),
+    ]
+    desired_ids = {item_id for item_id, _, _ in desired_items}
     for m in published_models:
-        note = f"{m['best_arm']} · Judge {m['judge_pass_rate']*100:.1f}%, NP {m['numeric_parity_rate']*100:.1f}%, Both {m['both_passed_rate']*100:.1f}%"
-        api.add_collection_item(slug, m["repo_id"], "model", note=note, exists_ok=True)
-    api.add_collection_item(slug, traces_repo_id, "dataset", note="Multi-teacher verified SFT/eval traces (1,220/152/185)", exists_ok=True)
-    api.add_collection_item(slug, bench_repo_id, "dataset", note="GRPO multi-seed benchmark report, pool & seeds", exists_ok=True)
+        if m["repo_id"] not in desired_ids:
+            note = f"{m['best_arm']} · J {m['judge_pass_rate']*100:.1f}%, NP {m['numeric_parity_rate']*100:.1f}%, Both {m['both_passed_rate']*100:.1f}%"
+            desired_items.append((m["repo_id"], "model", note))
+            desired_ids.add(m["repo_id"])
+
+    for item_id, item_type, note in desired_items:
+        api.add_collection_item(slug, item_id, item_type, note=note, exists_ok=True)
+
+    refreshed = api.get_collection(slug)
+    obj_by_id = {it.item_id: it.item_object_id for it in refreshed.items}
+    for pos, (item_id, _, note) in enumerate(desired_items):
+        obj_id = obj_by_id.get(item_id)
+        if obj_id:
+            api.update_collection_item(slug, obj_id, note=note, position=pos)
 
     return {
         "collection_slug": slug,
