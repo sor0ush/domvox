@@ -2,7 +2,6 @@
 
 - **Test split:** `n = 185` frozen held-out rows (`Sor0ush/domvox-traces` `data/test.jsonl`)
 - **Judge:** `openai:/deepseek-ai/DeepSeek-V4.1-Flash` (`prompts:/judge-rubric/1@aligned-v1`)
-- **Total Router API spend:** `$3.5568` (hard cap `$3.85`)
 
 ## Headline Comparison (All Baselines + Evaluated GRPO Checkpoints)
 
@@ -48,7 +47,7 @@
 | `grpo-s2-r1-cont-ep1` (S2 #2) | 88.17% / 95.70% | **69.05% / 100.00%** | 54.00% / 90.00% | 46.9% / 87.5% | 82.16% |
 | `grpo-s2-r1-explore-stopped-s89` (S2 #3) | 86.02% / 95.70% | 66.67% / **100.00%** | **62.00%** / 90.00% | 37.5% / 84.4% | **85.95%** |
 
-### Stage-2 Local Triage (Modal `Qwen/Qwen2.5-14B-Instruct` `v2` Judge, `19/20 = 95%` Calibrated)
+### Stage-2 Local Triage (Co-Resident `Qwen/Qwen2.5-14B-Instruct` `v2` Judge, `19/20 = 95%` Calibrated)
 
 | Arm | `NP_strict` | `det_all_passed` | `narration_craft_v2` | `local_judge_v2` | `mean_reward` | `det + local_J` Both |
 |---|---:|---:|---:|---:|---:|---:|
@@ -69,8 +68,8 @@
 
 ### Why `grpo-sft-r1-stopped-s195` Stopped & Stage-2 Notes
 - `grpo-sft-r1-stopped-s195` stopped at the Round-1 `115`-minute wall-clock cap while still climbing (`0.8814 -> 0.9091 -> 0.9268`, `kl=0.0273`), not due to degradation.
-- Stage-2 continuation was executed cleanly on Modal `A100-80GB` (redirecting co-resident `vllm serve` logs to `/tmp/vllm_judge.log` to eliminate the 64 KB `subprocess.PIPE` deadlock + adding a 2-step `zero_judge_streak` fail-fast guard in `packages/grpo/train_grpo_lor.py`).
-- All published GRPO repos include dual-format `model.safetensors` (`873.4M` BF16+F32) + browser `q4` ONNX-OPT (`666.36 MB`), and Modal `domvox-vol` retains PEFT LoRA adapters for exact mid-run resume.
+- Stage-2 continuation was executed on `A100-80GB` (redirecting co-resident `vllm serve` logs to `/tmp/vllm_judge.log` to eliminate the 64 KB `subprocess.PIPE` deadlock + adding a 2-step `zero_judge_streak` fail-fast guard in `packages/grpo/train_grpo_lor.py`).
+- All published GRPO repos include dual-format `model.safetensors` (`873.4M` BF16+F32) + browser `q4` ONNX-OPT (`666.36 MB`).
 
 ## Public Hugging Face Assets
 
@@ -84,12 +83,6 @@
 - **Round-1 Ablations:** [`Sor0ush/domvox-qwen3.5-0.8b-grpo-sel-r3`](https://huggingface.co/Sor0ush/domvox-qwen3.5-0.8b-grpo-sel-r3) (`prism-prelude`, seed `69892761`), [`Sor0ush/domvox-qwen3.5-0.8b-grpo-base-r4`](https://huggingface.co/Sor0ush/domvox-qwen3.5-0.8b-grpo-base-r4) (`cobalt-signal`, seed `4230606`)
 - **Benchmark Dataset:** [`Sor0ush/domvox-grpo-benchmark`](https://huggingface.co/datasets/Sor0ush/domvox-grpo-benchmark)
 - **Untouched Baselines (in collection):** `Sor0ush/domvox-qwen3.5-0.8b-onnx`, `Sor0ush/domvox-traces`
-
-## Spend Summary (Round 1 + Stage 2)
-
-- **Lor compute (Round 1):** `$23.43` spent (`$1.63` remaining of `$25.06`; all VMs deleted).
-- **Modal compute (Stage 2):** `$35.53` Ephemeral Apps / `$44.10` cumulative workspace credits used across pre-warm, calibration/smoke, pipe-deadlock run, Phase A triage, Phase B 3× parallel `A100-80GB`, Phase C 6× parallel CPU evals + 14B `v2` Judge triage, and JS smoke test (`Billed Cost: $0.00`; zero running Stage-2 tasks).
-- **Router API spend (combined):** `$3.5568` total (`$0.0624` OOD teacher HTML + `$3.4945` across 8 full `185`-row `DeepSeek-V4.1-Flash` T-19 evaluations; hard cap `$3.85`).
 
 ## Creative Random Seed Registry
 

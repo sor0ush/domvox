@@ -48,3 +48,4 @@ mlruns.db-shm
 artifacts/grpo/eval_out/
 artifacts/grpo/logs/
 artifacts/grpo/*.jsonl
+artifacts/grpo/router_spend_ledger.json

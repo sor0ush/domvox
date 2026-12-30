@@ -1,6 +1,6 @@
 {
   "recorded_at_iso": "2026-12-27T11:03:07.866561Z",
-  "job_id": "6b30f00fb24e6835cb6f94a9",
+  "job_id": null,
   "stage": "COMPLETED",
   "flavor": "cpu-xl",
   "timeout_minutes": 30,

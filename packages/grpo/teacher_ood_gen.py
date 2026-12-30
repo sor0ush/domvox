@@ -24,7 +24,7 @@ from packages.eval_pipeline.privacy import assert_file_is_pii_safe
 from packages.grpo import DEFAULT_ROUTER_HARD_CAP_USD, DEFAULT_TEACHER_OOD_CAP_USD
 
 DEFAULT_OOD_OUT = REPO_ROOT / "artifacts" / "grpo" / "teacher_ood_html.jsonl"
-DEFAULT_LEDGER_PATH = REPO_ROOT / "artifacts" / "grpo" / "router_spend_ledger.json"
+DEFAULT_LEDGER_PATH = REPO_ROOT / "tmp" / "router_spend_ledger.json"
 
 DEFAULT_OOD_TEACHERS = (
     "google/gemma-4-31B-it",

@@ -2,7 +2,7 @@
   "recorded_at_iso": "2026-12-26T21:29:45.831950Z",
   "mlflow_run_id": "dd190748d70a4ae999690a561ace47cf",
   "judge_model": "openai:/deepseek-ai/DeepSeek-V4.1-Flash",
-  "judge_base_url": "https://router.huggingface.co/v1",
+  "judge_base_url": null,
   "prompt_uri": "prompts:/judge-rubric/1",
   "registered_scorer_version": 1,
   "total_judge_input_tokens": 0,

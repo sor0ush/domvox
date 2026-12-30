@@ -307,3 +307,31 @@ def test_modal_grpo_no_pipe_deadlock_and_judge_failfast() -> None:
     assert "/tmp/vllm_judge.log" in fn_block
     trainer_src = Path("packages/grpo/train_grpo_lor.py").read_text(encoding="utf-8")
     assert "zero_judge_streak" in trainer_src
+
+
+def test_privacy_guards_block_spend_and_router_host(tmp_path: Path) -> None:
+    from packages.grpo.benchmark_compare import render_markdown_report
+    from packages.grpo.export_bundle import scan_export_dir_for_secrets
+    from packages.grpo.teacher_ood_gen import DEFAULT_LEDGER_PATH
+
+    assert "tmp" in DEFAULT_LEDGER_PATH.parts
+
+    leak_file = tmp_path / "manifest.json"
+    bad_host = "router" + ".huggingface.co"
+    bad_key = "router_spend" + "_total_usd"
+    leak_file.write_text(json.dumps({"url": f"https://{bad_host}/v1", bad_key: 1.23}), encoding="utf-8")
+    assert scan_export_dir_for_secrets(tmp_path) == ["manifest.json"]
+
+    rep = {
+        "test_row_count": 185,
+        "judge_model": "openai:/mock",
+        "judge_rubric_uri": "prompts:/judge-rubric/1@aligned-v1",
+        "ranked_grpo_arms": [],
+        "arms": {},
+        "paired_vs_sft": {},
+        "recommendations": [],
+        "seeds_registry": {},
+    }
+    md = render_markdown_report(rep)
+    assert "Router API spend" not in md
+    assert "hard cap" not in md

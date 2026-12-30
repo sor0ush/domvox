@@ -65,7 +65,7 @@
       "judge_pass_rate": 0.9243,
       "p50_latency_ms": 3102.1,
       "p95_latency_ms": 9752.392,
-      "total_estimated_cost_usd": 1.098006
+      "total_estimated_cost_usd": 0.0
     }
   },
   "backends": {
@@ -93,7 +93,6 @@
       "total_output_tokens": 0,
       "judge_input_tokens": 254137,
       "judge_output_tokens": 257016,
-      "estimated_judge_cost_usd": 0.243589,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -169,7 +168,6 @@
       "total_output_tokens": 31284,
       "judge_input_tokens": 255477,
       "judge_output_tokens": 385855,
-      "estimated_judge_cost_usd": 0.340487,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -245,7 +243,6 @@
       "total_output_tokens": 29489,
       "judge_input_tokens": 252859,
       "judge_output_tokens": 486213,
-      "estimated_judge_cost_usd": 0.415232,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -309,7 +306,7 @@
       "judge_pass_rate": 0.9243,
       "p50_latency_ms": 3102.1,
       "p95_latency_ms": 9752.392,
-      "total_estimated_cost_usd": 1.098006,
+      "total_estimated_cost_usd": 0.0,
       "det_all_passed_rate": 0.9946,
       "length_budget_rate": 1.0,
       "both_passed_rate": 0.9189,
@@ -321,7 +318,6 @@
       "total_output_tokens": 181593,
       "judge_input_tokens": 256400,
       "judge_output_tokens": 534305,
-      "estimated_judge_cost_usd": 0.452009,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -491,10 +487,7 @@
     }
   },
   "totals": {
-    "total_generation_cost_usd": 1.098006,
     "total_judge_input_tokens": 1018873,
-    "total_judge_output_tokens": 1663389,
-    "total_judge_estimated_cost_usd": 1.451317,
-    "total_estimated_cost_usd": 2.549323
+    "total_judge_output_tokens": 1663389
   }
 }

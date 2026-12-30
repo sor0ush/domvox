@@ -198,6 +198,8 @@ def test_update_model_card_render_and_patch_configs(
     assert "Sor0ush/domvox-qwen3.5-0.8b-onnx" in md
     assert "Sor0ush/domvox-traces" in md
     assert "<hf-user>" not in md
+    assert "Gen Cost" not in md
+    assert "API cost" not in md
 
     out_path = tmp_path / "model_card.md"
     res = update_and_publish_model_card(

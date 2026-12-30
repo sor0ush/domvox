@@ -18,10 +18,10 @@
 | **Browser Student** | `Qwen/Qwen3.5-0.8B` (`enable_thinking=False`, text-only `qwen3_5_text`) | Modal LoRA -> 4-bit ONNX (`<hf-user>/domvox-qwen3.5-0.8b-onnx`, ~512 MB `q4f16`) -> Transformers.js v4 WebGPU |
 | **Local TTS** | `brevitech/neutts-mini-1-web` (default, 8 langs, 20 voices) + `Supertone/supertonic-3` (31 langs + `na`) | Browser workers: NeuTTS WASM (24 kHz, ~85 MB) & `onnxruntime-web/webgpu` (44.1 kHz), Cache API |
 
-## Compute Budget Split
-- **HF Credits ($16, expiring — Day 1 priority):** Teacher Agent trace generation, Judge alignment, and final held-out 4-way eval. Push permanent dataset to `datasets/<hf-user>/domvox-traces`.
-- **Modal Credits ($30/mo, recurring):** `L4` dry-run + ONNX export verification, `L40S`/`A100` LoRA SFT/GRPO training, and weight merge/export.
-- **Local / Free:** Bun + Vite Chrome Workbench, Supertonic TTS, SQLite MLflow 3, GitHub, HF Hub hosting.
+## Compute Split
+- **Remote Inference API:** Teacher Agent trace generation, Judge alignment, and final held-out 4-way eval. Push permanent dataset to `datasets/<hf-user>/domvox-traces`.
+- **Cloud GPU Workers:** `L4` dry-run + ONNX export verification, `L40S`/`A100` LoRA SFT/GRPO training, and weight merge/export.
+- **Local / Browser:** Bun + Vite Chrome Workbench, Supertonic / NeuTTS TTS, SQLite MLflow 3, GitHub, HF Hub hosting.
 
 ## Strict Credential & Privacy Boundaries
 - Never read global `HF_TOKEN`. Route all calls via `packages/eval_pipeline/clients.py` with three isolated roles:

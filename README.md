@@ -20,12 +20,12 @@ See [AGENTS.md](AGENTS.md) for shared agent rules, [docs/model_card.md](docs/mod
 
 Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygiene`, `length_budget`) and the calibrated cross-family MLflow 3 `spoken_clarity` Judge (`openai:/deepseek-ai/DeepSeek-V4.1-Flash`, `prompts:/judge-rubric/1@aligned-v1`). `finetuned_onnx` ran the **actual exported 4-bit `q4f16` ONNX graph** on NVIDIA L4 (`CUDAExecutionProvider`, `ort_fallback_reason=null`). Full JSON: [artifacts/t19_benchmark_report.json](artifacts/t19_benchmark_report.json).
 
-| Backend | Artifact | `spoken_clarity` Judge | `numeric_parity` | `tts_hygiene` | Both Passed | p50 / p95 Latency | Gen Cost |
-|---|---|---:|---:|---:|---:|---:|---:|
-| **`naive_js`** | `naive-js-baseline-v1` | 0.00% (`0/185`) | 95.14% | 100.00% | 0.00% | `0.40 / 1.71 ms` | `$0.00` |
-| **`base_qwen3.5_0.8b`** | `Qwen/Qwen3.5-0.8B` (BF16 on L4) | 18.38% (`34/185`) | 47.03% | 96.22% | 16.22% | `4,553 / 21,222 ms` | `$0.00` |
-| **`finetuned_onnx`** | `Sor0ush/domvox-qwen3.5-0.8b-onnx@q4f16` | **68.65%** (`127/185`) | **89.73%** | **100.00%** | **65.95%** | **`1,627 / 4,767 ms`** | **`$0.00`** |
-| **`teacher_frontier`** | `zai-org/GLM-5.4` | 92.43% (`171/185`) | 99.46% | 100.00% | 91.89% | `3,102 / 9,752 ms` | `$1.098` |
+| Backend | Artifact | `spoken_clarity` Judge | `numeric_parity` | `tts_hygiene` | Both Passed | p50 / p95 Latency |
+|---|---|---:|---:|---:|---:|---:|
+| **`naive_js`** | `naive-js-baseline-v1` | 0.00% (`0/185`) | 95.14% | 100.00% | 0.00% | `0.40 / 1.71 ms` |
+| **`base_qwen3.5_0.8b`** | `Qwen/Qwen3.5-0.8B` (BF16 on L4) | 18.38% (`34/185`) | 47.03% | 96.22% | 16.22% | `4,553 / 21,222 ms` |
+| **`finetuned_onnx`** | `Sor0ush/domvox-qwen3.5-0.8b-onnx@q4f16` | **68.65%** (`127/185`) | **89.73%** | **100.00%** | **65.95%** | **`1,627 / 4,767 ms`** |
+| **`teacher_frontier`** | `zai-org/GLM-5.4` | 92.43% (`171/185`) | 99.46% | 100.00% | 91.89% | `3,102 / 9,752 ms` |
 
 - **Exact paired McNemar (`finetuned_onnx` vs. `base_qwen3.5_0.8b`):** Judge **`+50.27 pts`** (`99` vs `6`, `p < 1e-6`), numeric parity **`+42.70 pts`** (`p < 1e-6`), TTS hygiene **`+3.78 pts`** (`p = 0.0156`).
 - **Exact paired McNemar (`finetuned_onnx` vs. `naive_js`):** Judge **`+68.65 pts`** (`127` vs `0`, `p < 1e-6`), numeric parity `-5.41 pts` (`p = 0.0872`, not significant).

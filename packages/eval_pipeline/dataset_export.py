@@ -322,7 +322,7 @@ def _to_export_row(
         trace_id=trace.lineage.trace_id,
         label_source=label_source,
         model_artifact_id=trace.lineage.model_artifact_id,
-        provider_base_url=trace.lineage.provider_base_url,
+        provider_base_url=None,
     )
 
 
@@ -386,7 +386,7 @@ def _render_dataset_card(
         + "\n".join(teacher_lines)
         + "\n\n"
         "Every row preserves strict lineage (`corpus_version`, `parser_version`, `prompt_uri`, `trace_id`, "
-        "`label_source`, `model_artifact_id`, and sanitized `provider_base_url`) under `DatasetExportRow` "
+        "`label_source`, `model_artifact_id`) under `DatasetExportRow` "
         "(`extra=\"forbid\"`).\n\n"
         "## Usage\n\n"
         "```python\n"

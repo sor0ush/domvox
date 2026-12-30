@@ -638,7 +638,6 @@ def _compute_arm_summary(
         "total_output_tokens": sum(x.output_tokens for x in items),
         "judge_input_tokens": j_in_tok,
         "judge_output_tokens": j_out_tok,
-        "estimated_judge_cost_usd": estimate_cost_usd(judge_model_name, j_in_tok, j_out_tok),
         "by_kind_mode": {
             k: _summarize_bucket(v) for k, v in sorted(by_kind_mode_groups.items())
         },
@@ -803,12 +802,8 @@ def evaluate_four_way_benchmark(
         extended_by_backend[backend] = extended
 
     paired_comparisons = compute_paired_comparisons(scored_by_backend)
-    total_gen_cost = round(sum(s["total_estimated_cost_usd"] for s in summaries.values()), 6)
     total_judge_in = sum(e["judge_input_tokens"] for e in extended_by_backend.values())
     total_judge_out = sum(e["judge_output_tokens"] for e in extended_by_backend.values())
-    total_judge_cost = round(
-        sum(e["estimated_judge_cost_usd"] for e in extended_by_backend.values()), 6
-    )
 
     report: dict[str, Any] = {
         "recorded_at_iso": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -821,11 +816,8 @@ def evaluate_four_way_benchmark(
         "backends": extended_by_backend,
         "paired_comparisons": paired_comparisons,
         "totals": {
-            "total_generation_cost_usd": total_gen_cost,
             "total_judge_input_tokens": total_judge_in,
             "total_judge_output_tokens": total_judge_out,
-            "total_judge_estimated_cost_usd": total_judge_cost,
-            "total_estimated_cost_usd": round(total_gen_cost + total_judge_cost, 6),
         },
     }
     _save_json_atomic(report, resolved_report)

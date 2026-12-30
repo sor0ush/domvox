@@ -1,7 +1,7 @@
 # Lane 1C — Modal Fine-Tuning & 4-Bit ONNX Export (`packages/training/`)
 
 ## Scope & Infrastructure
-- Platform: **Modal** ($30/mo recurring credits) with Persistent Volume `domvox-vol` (v2, mounted at `/vol` for HF cache, checkpoints, exports, and Trackio SQLite logs).
+- Platform: **Modal** with Persistent Volume `domvox-vol` (v2, mounted at `/vol` for HF cache, checkpoints, exports, and Trackio SQLite logs).
 - Auth: Inject `HF_HUB_TOKEN` exclusively via Modal Secret `domvox-hf-hub` (overridable via `DOMVOX_MODAL_HF_SECRET`, `required_keys=["HF_HUB_TOKEN"]`). Never read global `HF_TOKEN` and never use `Secret.from_dotenv()`.
 - Safety: Every `@app.function` (`train_lora`, `merge_and_export_onnx`, `run_dry_run_pipeline`) must set explicit `timeout=1800` and `memory=32768`.
 - Tracking: Log SFT loss, GRPO rewards, and export metrics via `trackio`.

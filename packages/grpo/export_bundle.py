@@ -57,6 +57,16 @@ _LINEAR_KEY_RE = re.compile(
 _SECRET_PATTERN = re.compile(
     rb"hf_[A-Za-z0-9]{25,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY"
 )
+_PRIVACY_BLOCK_PATTERN = re.compile(
+    rb"router" + rb"\.huggingface\.co|"
+    + rb"router_spend" + rb"_total_usd|"
+    + rb"router_hard" + rb"_cap_usd|"
+    + rb"Billed" + rb"\s+Cost|"
+    + rb"Ephemeral" + rb"\s+Apps|"
+    + rb"Lor" + rb"\s+spend|"
+    + rb"Modal" + rb"\s+billing",
+    re.IGNORECASE,
+)
 _CALIBRATION_TARGETS = (
     "model.language_model.layers.0.linear_attn.in_proj_qkv.weight",
     "model.language_model.layers.3.self_attn.q_proj.weight",
@@ -702,7 +712,7 @@ def scan_export_dir_for_secrets(export_dir: Path, token_value: str | None = None
         if path.suffix in {".onnx", ".onnx_data", ".safetensors"}:
             continue
         data = path.read_bytes()
-        if _SECRET_PATTERN.search(data) or (tok_bytes and tok_bytes in data):
+        if _SECRET_PATTERN.search(data) or _PRIVACY_BLOCK_PATTERN.search(data) or (tok_bytes and tok_bytes in data):
             hits.append(path.relative_to(export_dir).as_posix())
     return hits
 

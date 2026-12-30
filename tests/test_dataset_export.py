@@ -42,7 +42,7 @@ def _make_trace(
         trace_id=trace_id,
         label_source="teacher_agent",
         model_artifact_id=model,
-        provider_base_url="https://router.huggingface.co/v1",
+        provider_base_url="https://api.example-provider.com/v1",
     )
     seg = SegmentBlock(
         segment_id=f"{doc_id}-seg-001",

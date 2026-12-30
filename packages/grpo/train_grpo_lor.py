@@ -21,7 +21,7 @@
 #   "protobuf>=4.25.0",
 # ]
 # ///
-"""Lor 1x A100-80GB GRPO trainer with local vLLM judge and incremental dual-format Hub pushes.
+"""Single-GPU A100-80GB GRPO trainer with local vLLM judge and incremental dual-format Hub pushes.
 
 Credential isolation:
 - Uses HF_HUB_TOKEN exclusively for HF Hub downloads and private repo pushes.
@@ -313,7 +313,7 @@ def _build_user_prompt(row: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Lor 1x A100-80GB GRPO trainer with incremental dual-format push.")
+    parser = argparse.ArgumentParser(description="Single-GPU A100-80GB GRPO trainer with incremental dual-format push.")
     parser.add_argument("--pkg-root", type=str, default="/work/domvox_pkg")
     parser.add_argument("--calibrate-only", action="store_true")
     parser.add_argument("--calib-path", type=Path, default=Path("/work/data/t14_calibration_items.jsonl"))

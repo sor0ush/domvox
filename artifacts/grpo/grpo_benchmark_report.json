@@ -4,8 +4,6 @@
   "test_row_count": 185,
   "judge_model": "openai:/deepseek-ai/DeepSeek-V4.1-Flash",
   "judge_rubric_uri": "prompts:/judge-rubric/1@aligned-v1",
-  "router_hard_cap_usd": 3.85,
-  "router_spend_total_usd": 3.556842,
   "mlflow_run_ids": {
     "grpo-sft-r1-stopped-s195": "d32a707e01b149ce9eda689164289e7d",
     "grpo-sft-r2-ep1": "dfbda408c798498685f96c1f881d4b8d",
@@ -43,7 +41,6 @@
       "avg_word_count": 65.5,
       "judge_input_tokens": 254137,
       "judge_output_tokens": 257016,
-      "estimated_judge_cost_usd": 0.243589,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -110,7 +107,6 @@
       "avg_word_count": 106.3,
       "judge_input_tokens": 255477,
       "judge_output_tokens": 385855,
-      "estimated_judge_cost_usd": 0.340487,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -177,7 +173,6 @@
       "avg_word_count": 104.3,
       "judge_input_tokens": 252859,
       "judge_output_tokens": 486213,
-      "estimated_judge_cost_usd": 0.415232,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -244,7 +239,6 @@
       "avg_word_count": 115.5,
       "judge_input_tokens": 256400,
       "judge_output_tokens": 534305,
-      "estimated_judge_cost_usd": 0.452009,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -311,7 +305,6 @@
       "avg_word_count": 103.8,
       "judge_input_tokens": 255935,
       "judge_output_tokens": 501436,
-      "estimated_judge_cost_usd": 0.427264,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -378,7 +371,6 @@
       "avg_word_count": 104.9,
       "judge_input_tokens": 258159,
       "judge_output_tokens": 585422,
-      "estimated_judge_cost_usd": 0.490698,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -445,7 +437,6 @@
       "avg_word_count": 102.8,
       "judge_input_tokens": 258796,
       "judge_output_tokens": 553956,
-      "estimated_judge_cost_usd": 0.467226,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -512,7 +503,6 @@
       "avg_word_count": 104.2,
       "judge_input_tokens": 259208,
       "judge_output_tokens": 497227,
-      "estimated_judge_cost_usd": 0.424762,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -579,7 +569,6 @@
       "avg_word_count": 117.7,
       "judge_input_tokens": 262279,
       "judge_output_tokens": 507318,
-      "estimated_judge_cost_usd": 0.432944,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -646,7 +635,6 @@
       "avg_word_count": 146.2,
       "judge_input_tokens": 270030,
       "judge_output_tokens": 509433,
-      "estimated_judge_cost_usd": 0.436081,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -713,7 +701,6 @@
       "avg_word_count": 100.7,
       "judge_input_tokens": 255879,
       "judge_output_tokens": 501062,
-      "estimated_judge_cost_usd": 0.426972,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,
@@ -780,7 +767,6 @@
       "avg_word_count": 101.4,
       "judge_input_tokens": 251346,
       "judge_output_tokens": 450999,
-      "estimated_judge_cost_usd": 0.388518,
       "by_kind_mode": {
         "math_detailed": {
           "count": 42,

@@ -30,14 +30,12 @@ tags:
 
 Evaluated identically with deterministic verifiers (`numeric_parity`, `tts_hygiene`, `length_budget`) and the calibrated cross-family MLflow 3 `spoken_clarity` Judge (`openai:/deepseek-ai/DeepSeek-V4.1-Flash`, `prompts:/judge-rubric/1@aligned-v1`). The `finetuned_onnx` arm ran the **actual exported 4-bit `q4f16` ONNX graph** on NVIDIA L4 (`CUDAExecutionProvider`, `ort_fallback_reason=null`).
 
-| Backend | `spoken_clarity` Judge | `numeric_parity` | `tts_hygiene` | Both Passed | p50 / p95 Latency | Gen Cost |
-|---|---:|---:|---:|---:|---:|---:|
-| `naive_js` | 0.00% | 95.14% | 100.00% | 0.00% | 0.4 / 1.7 ms | $0.000 |
-| `base_qwen3.5_0.8b` | 18.38% | 47.03% | 96.22% | 16.22% | 4553.1 / 21221.9 ms | $0.000 |
-| **`finetuned_onnx` (`q4f16` CUDA eval)** | 68.65% | 89.73% | 100.00% | 65.95% | 1627.2 / 4767.4 ms | $0.000 |
-| `teacher_frontier` (`zai-org/GLM-5.4`) | 92.43% | 99.46% | 100.00% | 91.89% | 3102.1 / 9752.4 ms | $1.098 |
-
-*Total evaluation API cost:* `$2.549` (`$1.098` frontier generation + `$1.451` across 740 Judge verdicts).
+| Backend | `spoken_clarity` Judge | `numeric_parity` | `tts_hygiene` | Both Passed | p50 / p95 Latency |
+|---|---:|---:|---:|---:|---:|
+| `naive_js` | 0.00% | 95.14% | 100.00% | 0.00% | 0.4 / 1.7 ms |
+| `base_qwen3.5_0.8b` | 18.38% | 47.03% | 96.22% | 16.22% | 4553.1 / 21221.9 ms |
+| **`finetuned_onnx` (`q4f16` CUDA eval)** | 68.65% | 89.73% | 100.00% | 65.95% | 1627.2 / 4767.4 ms |
+| `teacher_frontier` (`zai-org/GLM-5.4`) | 92.43% | 99.46% | 100.00% | 91.89% | 3102.1 / 9752.4 ms |
 
 ### Exact Paired McNemar Tests (`finetuned_onnx` vs. Baselines)
 

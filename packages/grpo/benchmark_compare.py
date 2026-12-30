@@ -93,7 +93,6 @@ def _compute_metrics(arm_id: str, items: list[ScoredBenchmarkItem], judge_model:
         "avg_word_count": round(sum(len(x.spoken_text.split()) for x in items) / n, 1),
         "judge_input_tokens": j_in,
         "judge_output_tokens": j_out,
-        "estimated_judge_cost_usd": estimate_cost_usd(judge_model, j_in, j_out),
         "by_kind_mode": {k: _summarize_bucket(v) for k, v in sorted(by_cat.items())},
         "by_cohort": {k: _summarize_bucket(v) for k, v in sorted(by_cohort.items())},
     }
@@ -156,7 +155,6 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         "",
         f"- **Test split:** `n = {report['test_row_count']}` frozen held-out rows (`Sor0ush/domvox-traces` `data/test.jsonl`)",
         f"- **Judge:** `{report['judge_model']}` (`{report['judge_rubric_uri']}`)",
-        f"- **Total Router API spend:** `${report['router_spend_total_usd']:.4f}` (hard cap `${report['router_hard_cap_usd']:.2f}`)",
         "",
         "## Headline Comparison (All Baselines + Evaluated GRPO Checkpoints)",
         "",
@@ -267,12 +265,17 @@ def run_benchmark_compare(
         )
         metrics = _compute_metrics(arm_id, scored_items, judge_model)
         if not already_scored:
+            arm_est_cost = estimate_cost_usd(
+                judge_model,
+                metrics["judge_input_tokens"],
+                metrics["judge_output_tokens"],
+            )
             record_router_spend(
                 category="deepseek_t19_eval",
                 model=judge_model,
                 input_tokens=metrics["judge_input_tokens"],
                 output_tokens=metrics["judge_output_tokens"],
-                estimated_cost_usd=metrics["estimated_judge_cost_usd"],
+                estimated_cost_usd=arm_est_cost,
                 note=f"arm={arm_id}",
                 ledger_path=ledger_path,
             )
@@ -350,15 +353,12 @@ def run_benchmark_compare(
                 }
             )
 
-    final_ledger = load_spend_ledger(ledger_path)
     report: dict[str, Any] = {
         "recorded_at_iso": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "experiment_name": GRPO_EXPERIMENT_NAME,
         "test_row_count": len(test_rows),
         "judge_model": judge_model,
         "judge_rubric_uri": f"prompts:/{JUDGE_RUBRIC_PROMPT_NAME}/1@{JUDGE_RUBRIC_ALIAS}",
-        "router_hard_cap_usd": hard_cap_usd,
-        "router_spend_total_usd": float(final_ledger["total_usd"]),
         "mlflow_run_ids": mlflow_run_ids,
         "ranked_grpo_arms": ranked,
         "arms": arms_summary,
@@ -394,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
         max_workers=args.max_workers,
         resume=not args.no_resume,
     )
-    print(json.dumps({"ranked_grpo_arms": rep["ranked_grpo_arms"], "router_spend_total_usd": rep["router_spend_total_usd"], "recommendations": rep["recommendations"]}, indent=2))
+    print(json.dumps({"ranked_grpo_arms": rep["ranked_grpo_arms"], "recommendations": rep["recommendations"]}, indent=2))
     return 0
 
 

@@ -138,6 +138,45 @@ SECRET_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
         re.compile(r"\bAK" + r"IA[0-9A-Z]{16}\b"),
         False,
     ),
+    (
+        "provider-router-host",
+        "Real inference router hostname (never publish in exports or docs)",
+        re.compile(r"router" + r"\.huggingface\.co", re.IGNORECASE),
+        False,
+    ),
+    (
+        "billing-account-leak",
+        "Account billing/credit/spend metadata leak",
+        re.compile(
+            r'"(?:'
+            + r"router_spend" + r"_total_usd|"
+            + r"router_hard" + r"_cap_usd|"
+            + r"estimated_judge" + r"_cost_usd"
+            + r')"\s*:\s*[0-9]|'
+            + r"\b(?:"
+            + r"Billed" + r"\s+Cost|"
+            + r"Ephemeral" + r"\s+Apps|"
+            + r"Lor" + r"\s+(?:spend|compute)|"
+            + r"Modal" + r"\s+(?:billing|Credits)|"
+            + r"HF" + r"\s+Credits"
+            + r")\b|"
+            + r"remaining" + r"\s+of\s+\$\d",
+            re.IGNORECASE,
+        ),
+        False,
+    ),
+    (
+        "cloud-job-app-id",
+        "Cloud app/job/container ID",
+        re.compile(
+            r"\b(?:"
+            + r"ap" + r"-[A-Za-z0-9]{15,}|"
+            + r"6b" + r"30[a-f0-9]{20}|"
+            + r"60041d" + r"673083"
+            + r")\b"
+        ),
+        False,
+    ),
 ]
 
 

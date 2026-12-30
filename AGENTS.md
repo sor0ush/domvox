@@ -1,4 +1,4 @@
-# domvox — Shared Agent Instructions (Antigravity + Cursor)
+# domvox — Shared Agent Instructions
 
 ## Project Goal
 100% browser-runnable layout-aware Read-Aloud workbench (HTML tables & KaTeX math -> natural spoken prose -> Supertonic ONNX TTS), backed by local SQLite MLflow 3 evals, human-audio labeling, and Modal LoRA -> 4-bit ONNX training.
@@ -28,6 +28,6 @@
 - Treat `contracts/schema.py` and `contracts/schema.ts` as the single source of truth for data shapes; do not duplicate schemas inside `specs/`.
 
 ## Session Start & Handoff Protocol (CRITICAL)
-1. At the start of every new session (in `agy` or Cursor), read `AGENTS.md`, `HANDOFF.md`, `git status`, and `git log -n 5 --oneline` first.
+1. At the start of every new session, read `AGENTS.md`, `HANDOFF.md`, `git status`, and `git log -n 5 --oneline` first.
 2. Work on ONE task ID from `HANDOFF.md` at a time (`T-01`..`T-20`).
-3. Before ending a session (or when credits are low), run verification commands, commit working progress with `git commit -m "[T-XX] short summary"` (confirming `.env` is never committed), and update `HANDOFF.md` with exact status, failing commands, and next step.
+3. Before ending a session, run verification commands, commit working progress with `git commit -m "[T-XX] short summary"` (confirming `.env` is never committed), and update `HANDOFF.md` with exact status, failing commands, and next step.

@@ -148,8 +148,7 @@ def render_model_card(
         bench_rows.append(
             f"| {labels[key]} | {_fmt_pct(s['judge_pass_rate'])} | "
             f"{_fmt_pct(s['numeric_parity_rate'])} | {_fmt_pct(s['tts_hygiene_rate'])} | "
-            f"{_fmt_pct(b['both_passed_rate'])} | {s['p50_latency_ms']:.1f} / {s['p95_latency_ms']:.1f} ms | "
-            f"${s['total_estimated_cost_usd']:.3f} |"
+            f"{_fmt_pct(b['both_passed_rate'])} | {s['p50_latency_ms']:.1f} / {s['p95_latency_ms']:.1f} ms |"
         )
 
     ft_vs_base = paired["finetuned_onnx_vs_base_qwen3.5_0.8b"]
@@ -219,13 +218,10 @@ def render_model_card(
         f"and the calibrated cross-family MLflow 3 `spoken_clarity` Judge (`{benchmark_report['judge_model']}`, "
         f"`{benchmark_report['judge_rubric_uri']}`). The `finetuned_onnx` arm ran the **actual exported 4-bit "
         "`q4f16` ONNX graph** on NVIDIA L4 (`CUDAExecutionProvider`, `ort_fallback_reason=null`).\n\n"
-        "| Backend | `spoken_clarity` Judge | `numeric_parity` | `tts_hygiene` | Both Passed | p50 / p95 Latency | Gen Cost |\n"
-        "|---|---:|---:|---:|---:|---:|---:|\n"
+        "| Backend | `spoken_clarity` Judge | `numeric_parity` | `tts_hygiene` | Both Passed | p50 / p95 Latency |\n"
+        "|---|---:|---:|---:|---:|---:|\n"
         + "\n".join(bench_rows)
         + "\n\n"
-        f"*Total evaluation API cost:* `${totals['total_estimated_cost_usd']:.3f}` "
-        f"(`${totals['total_generation_cost_usd']:.3f}` frontier generation + "
-        f"`${totals['total_judge_estimated_cost_usd']:.3f}` across 740 Judge verdicts).\n\n"
         "### Exact Paired McNemar Tests (`finetuned_onnx` vs. Baselines)\n\n"
         f"- **vs. `base_qwen3.5_0.8b`:** Judge **`+{ft_vs_base['judge_pass_rate']['delta']*100:.2f} pts`** "
         f"(`{ft_vs_base['judge_pass_rate']['candidate_only_pass']}` vs `{ft_vs_base['judge_pass_rate']['baseline_only_pass']}`, "
