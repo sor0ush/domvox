@@ -230,6 +230,7 @@ def run_calibration(
     judge_url: str,
     judge_model: str,
     gate: float = 0.80,
+    reward_version: str = "v1",
 ) -> dict[str, Any]:
     """Run 20-item T-14 calibration against the local vLLM judge server."""
     from packages.grpo.rewards import score_local_semantic_judge_batch
@@ -240,6 +241,7 @@ def run_calibration(
         judge_url=judge_url,
         judge_model=judge_model,
         max_workers=8,
+        reward_version=reward_version,
     )
     tp = tn = fp = fn = 0
     details: list[dict[str, Any]] = []
@@ -323,9 +325,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--codename", type=str, default="amber-cadence")
     parser.add_argument("--repo-name", type=str, default="domvox-qwen3.5-0.8b-grpo-sft-r1")
     parser.add_argument("--seed", type=int, required=False, default=1234567)
-    parser.add_argument("--init-mode", choices=("sft", "base"), default="sft")
+    parser.add_argument("--init-mode", choices=("sft", "base", "hf-repo"), default="sft")
+    parser.add_argument("--init-model-dir", type=Path, default=None)
     parser.add_argument("--train-mode", choices=("lora", "selective-linear"), default="lora")
-    parser.add_argument("--reward-preset", choices=("balanced", "bold"), default="balanced")
+    parser.add_argument("--reward-preset", choices=("balanced", "bold", "v2_balanced", "v2_clarity"), default="balanced")
+    parser.add_argument("--reward-version", choices=("v1", "v2"), default="v1")
+    parser.add_argument("--save-adapter-dir", type=Path, default=None)
     parser.add_argument("--lora-r", type=int, default=16)
     parser.add_argument("--lora-alpha", type=int, default=32)
     parser.add_argument("--lora-dropout", type=float, default=0.05)
@@ -361,6 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             judge_url=args.judge_url,
             judge_model=args.judge_model,
             gate=args.calib_gate,
+            reward_version=args.reward_version,
         )
         return 0 if report["meets_gate"] else 2
 
@@ -394,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
 
-    # 1. Resolve starting model directory (SFT warm-start vs Base cold-start).
+    # 1. Resolve starting model directory (SFT warm-start, Base cold-start, or merged HF checkpoint).
     if args.init_mode == "sft":
         assert token is not None or (args.sft_merged_dir / ".merged_ok").is_file()
         model_path = prepare_sft_merged_text_dir(
@@ -404,6 +410,10 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.sft_merged_dir,
             token=token or "",
         )
+    elif args.init_mode == "hf-repo":
+        if args.init_model_dir is None or not args.init_model_dir.is_dir():
+            raise ValueError("--init-model-dir must point to an existing local directory when --init-mode hf-repo.")
+        model_path = args.init_model_dir
     else:
         model_path = args.base_model_dir
 
@@ -523,6 +533,7 @@ def main(argv: list[str] | None = None) -> int:
                 kind=kinds[idx],
                 row_count=rc,
                 surrounding_context=ctx,
+                reward_version=args.reward_version,
             )
             det_results.append(det)
             judge_items.append(
@@ -540,6 +551,7 @@ def main(argv: list[str] | None = None) -> int:
             judge_url=args.judge_url,
             judge_model=args.judge_model,
             max_workers=16,
+            reward_version=args.reward_version,
         )
         rewards: list[float] = []
         for det, sem in zip(det_results, sem_results):
@@ -572,7 +584,12 @@ def main(argv: list[str] | None = None) -> int:
 
     pushed_milestones: list[dict[str, Any]] = []
     exported_branches: set[str] = set()
-    state_flags = {"stopped_by_time_budget": False, "last_step_t": time.time(), "start_t": time.time()}
+    state_flags: dict[str, Any] = {
+        "stopped_by_time_budget": False,
+        "last_step_t": time.time(),
+        "start_t": time.time(),
+        "zero_judge_streak": 0,
+    }
 
     def _export_and_push_milestone(active_model: Any, milestone: str, branch: str, *, also_main: bool) -> dict[str, Any]:
         if branch in exported_branches:
@@ -609,6 +626,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         del weights_f32
         gc.collect()
+        if args.save_adapter_dir is not None and args.train_mode == "lora":
+            adapter_dest = args.save_adapter_dir / branch
+            adapter_dest.mkdir(parents=True, exist_ok=True)
+            active_model.save_pretrained(str(adapter_dest))
+            print(f"[adapter] Saved PEFT adapter to {adapter_dest}", flush=True)
         push_info: dict[str, Any] | None = None
         if not args.no_push:
             push_info = push_checkpoint_to_hub(
@@ -658,6 +680,15 @@ def main(argv: list[str] | None = None) -> int:
             with metrics_jsonl.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row) + "\n")
             print("[step] " + json.dumps(row), flush=True)
+            if "rew/local_semantic_judge" in comp_means:
+                if comp_means["rew/local_semantic_judge"] == 0.0:
+                    state_flags["zero_judge_streak"] = int(state_flags["zero_judge_streak"]) + 1
+                    if state_flags["zero_judge_streak"] >= 2:
+                        raise RuntimeError(
+                            "Local vLLM judge returned 0.0 for 2 consecutive steps — aborting cleanly to protect GPU budget."
+                        )
+                else:
+                    state_flags["zero_judge_streak"] = 0
 
         def on_step_end(self, t_args: Any, t_state: Any, control: Any, model: Any = None, **kw: Any) -> None:
             del t_args, kw

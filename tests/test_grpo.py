@@ -220,3 +220,90 @@ def test_eval_q4_onnx_cache_dir_args(tmp_path: Path) -> None:
     assert "load_project_env" in src
     assert "shutil.rmtree(model_dir, ignore_errors=True)" in src
     assert calls == {}
+
+
+def test_v2_rewards_catch_repetition_malformed_and_cell_dump() -> None:
+    math_html = "<math display='block'><mrow><mi>L</mi><mo>=</mo><mfrac><mrow><mn>11</mn><msup><mi>n</mi><mn>4</mn></msup></mrow><mn>7</mn></mfrac></mrow></math>"
+    ctx = {"preceding_text": "Auditors should verify three-dimensional Euclidean distance using the baseline published here:"}
+    rep = score_narration_craft(
+        math_html,
+        "Auditors should verify three-dimensional Euclidean distance: L equals eleven n to the fourth over seven.",
+        kind="math",
+        surrounding_context=ctx,
+        reward_version="v2",
+    )
+    assert not rep.passed
+    assert "preceding_text" in rep.details
+
+    intro_ctx = {"preceding_text": "The latency comparison reads directly below."}
+    redundant = score_narration_craft(
+        "<table><tr><th>Tier</th><th>RPM</th></tr><tr><td>Build</td><td>600</td></tr></table>",
+        "Now for the latency comparison across tiers. Build allows sixty hundred requests per minute.",
+        kind="table",
+        surrounding_context=intro_ctx,
+        reward_version="v2",
+    )
+    assert not redundant.passed
+    assert "malformed hundred" in redundant.details
+
+    zero_bad = score_narration_craft(
+        "<table><tr><th>Quarter</th><th>EPS</th></tr><tr><td>Q2</td><td>0.0</td></tr></table>",
+        "Q2 diluted earnings per share is positive 0.0 pounds per share.",
+        kind="table",
+        surrounding_context={},
+        reward_version="v2",
+    )
+    assert not zero_bad.passed
+    assert "signed zero" in zero_bad.details
+
+    # Summary v2 sweet spot & anti-cell-dump check on large table (>=6 rows, >=18 numbers).
+    rows = "".join(f"<tr><td>M{i}</td><td>{10+i}</td><td>{20+i}</td><td>{30+i}</td></tr>" for i in range(1, 8))
+    big_tbl = f"<table><thead><tr><th>M</th><th>A</th><th>B</th><th>C</th></tr></thead><tbody>{rows}</tbody></table>"
+    recite_all = " ".join(str(x) for x in list(range(11, 18)) + list(range(21, 28)) + list(range(31, 38))) + " " + " ".join(["words"] * 40)
+    dump_res = score_length_budget_tight(big_tbl, recite_all, reading_mode="summary", kind="table", row_count=7, reward_version="v2")
+    assert not dump_res.passed
+    assert "Cell-dump" in dump_res.details
+
+    concise_ok = " ".join(["summary"] * 75)
+    ok_res = score_length_budget_tight(big_tbl, concise_ok, reading_mode="summary", kind="table", row_count=7, reward_version="v2")
+    assert ok_res.passed
+    assert ok_res.score == 1.0
+
+    # New v2 presets compute cleanly.
+    for preset in ("v2_balanced", "v2_clarity"):
+        val = compute_composite_reward(
+            numeric_parity=0.95,
+            tts_hygiene=1.0,
+            length_budget=1.0,
+            narration_craft=0.95,
+            semantic_judge=0.9,
+            preset=preset,
+        )
+        assert 0.85 < val <= 1.0
+
+
+def test_stage2_prompt_pool_zero_leakage(tmp_path: Path) -> None:
+    dataset_dir = Path("artifacts/dataset_export/data")
+    if not (dataset_dir / "test.jsonl").is_file():
+        pytest.skip("dataset_export not present locally")
+    from packages.grpo.stage2_pool import build_stage2_prompt_pool
+
+    summary = build_stage2_prompt_pool(
+        dataset_dir=dataset_dir,
+        samples_dir=Path("corpus/samples"),
+        teacher_ood_path=Path("artifacts/grpo/teacher_ood_html.jsonl"),
+        pool_out=tmp_path / "stage2_pool.jsonl",
+        calib_out=tmp_path / "calib.jsonl",
+    )
+    assert summary["zero_leakage_verified"] is True
+    assert summary["pool_count"] >= 680
+    assert summary["table_summary_share"] >= 0.35
+
+
+def test_modal_grpo_no_pipe_deadlock_and_judge_failfast() -> None:
+    modal_src = Path("packages/grpo/modal_grpo.py").read_text(encoding="utf-8")
+    fn_block = modal_src.split("def _start_local_vllm_judge", 1)[1].split("\ndef _stop_proc", 1)[0]
+    assert "stdout=subprocess.PIPE" not in fn_block
+    assert "/tmp/vllm_judge.log" in fn_block
+    trainer_src = Path("packages/grpo/train_grpo_lor.py").read_text(encoding="utf-8")
+    assert "zero_judge_streak" in trainer_src

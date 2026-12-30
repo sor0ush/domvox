@@ -5,7 +5,7 @@
     100000,
     99999999
   ],
-  "updated_at_iso": "2026-12-29T10:34:56.916535Z",
+  "updated_at_iso": "2026-12-29T19:15:20.518234Z",
   "runs": {
     "grpo-base-r4": {
       "run_id": "grpo-base-r4",
@@ -22,6 +22,38 @@
       "seed": 15833767,
       "config_summary": "reserve replicate seed of winning configuration (multi-seed reproducibility)",
       "created_at_iso": "2026-12-29T10:34:56.916535Z"
+    },
+    "grpo-s2-r1-cont": {
+      "run_id": "grpo-s2-r1-cont",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-s2-r1-cont",
+      "codename": "cedar-aria",
+      "seed": 42904751,
+      "config_summary": "init=r1@main train=lora(r=16,a=32) lr=6e-6 beta=0.05 temp=0.75 G=8 steps=90/90(ep=1) reward=v2_balanced",
+      "created_at_iso": "2026-12-29T19:15:20.430911Z"
+    },
+    "grpo-s2-r1-explore": {
+      "run_id": "grpo-s2-r1-explore",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-s2-r1-explore",
+      "codename": "copper-lattice",
+      "seed": 11473824,
+      "config_summary": "init=r1@main train=lora(r=32,a=64) lr=1e-5 beta=0.03 temp=0.85 G=8 steps=89/90(ep=0.99) reward=v2_clarity",
+      "created_at_iso": "2026-12-29T19:15:20.459167Z"
+    },
+    "grpo-s2-r2-cont": {
+      "run_id": "grpo-s2-r2-cont",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-s2-r2-cont",
+      "codename": "coral-matrix",
+      "seed": 79443156,
+      "config_summary": "init=r2@main train=lora(r=16,a=32) lr=6e-6 beta=0.05 temp=0.75 G=8 steps=19/180(partial-ep=0.21) reward=v2_balanced",
+      "created_at_iso": "2026-12-29T19:15:20.489283Z"
+    },
+    "grpo-s2-sft-v2": {
+      "run_id": "grpo-s2-sft-v2",
+      "repo_name": "domvox-qwen3.5-0.8b-grpo-s2-sft-v2",
+      "codename": "garnet-rhythm",
+      "seed": 66591860,
+      "config_summary": "init=sft train=lora(r=24,a=48) lr=1.5e-5 beta=0.04 temp=0.80 G=8 steps=120/180(ep=1.33) reward=v2_balanced",
+      "created_at_iso": "2026-12-29T19:15:20.518234Z"
     },
     "grpo-sel-r3": {
       "run_id": "grpo-sel-r3",

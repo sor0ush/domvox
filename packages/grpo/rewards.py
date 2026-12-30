@@ -133,6 +133,38 @@ _STOP_WORDS = frozenset(
     }
 )
 
+_REDUNDANT_LEAD_IN_V2_RE = re.compile(
+    r"^\s*(?:"
+    r"here\s+(?:is|are|'s)\s+(?:the|a|an)\s+(?:formula|equation|table|pricing|breakdown|summary|comparison|schedule|matrix)\b|"
+    r"here\s+we\s+have\s+(?:a|an|the)\b|"
+    r"next\s+(?:up\s+)?is\s+(?:a|an|the)\b|"
+    r"the\s+(?:formula|equation|table|following)\s+(?:is|reads|shows|lists|summarizes|compares)\b|"
+    r"let\s+us\s+look\s+at\b|"
+    r"now\s+(?:we\s+have|for)\b|"
+    r"looking\s+at\b|"
+    r"to\s+test\b"
+    r")",
+    re.IGNORECASE,
+)
+_INTRO_COMPLETE_RE = re.compile(
+    r"(?:below|follows|following|given\s+by|reads|defined\s+as|shown\s+in|summarized\s+in|compute\b[^.]{0,60})\s*[.:]?$",
+    re.IGNORECASE,
+)
+_MALFORMED_HUNDRED_RE = re.compile(
+    r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+hundred\b",
+    re.IGNORECASE,
+)
+_SIGNED_ZERO_RE = re.compile(
+    r"\b(?:positive|negative)\s+(?:0(?:\.0+)?|zero)\b",
+    re.IGNORECASE,
+)
+_TRIVIAL_NGRAM_WORDS = frozenset(
+    {
+        "the", "and", "for", "with", "from", "that", "this", "are", "was", "were",
+        "is", "in", "on", "of", "to", "a", "an", "by", "as", "at", "or", "be", "it",
+    }
+)
+
 REWARD_PRESETS: dict[str, dict[str, float]] = {
     "balanced": {
         "numeric_parity": 0.30,
@@ -148,7 +180,45 @@ REWARD_PRESETS: dict[str, dict[str, float]] = {
         "narration_craft": 0.15,
         "semantic_judge": 0.40,
     },
+    "v2_balanced": {
+        "numeric_parity": 0.25,
+        "tts_hygiene": 0.12,
+        "length_budget": 0.10,
+        "narration_craft": 0.20,
+        "semantic_judge": 0.33,
+    },
+    "v2_clarity": {
+        "numeric_parity": 0.22,
+        "tts_hygiene": 0.10,
+        "length_budget": 0.10,
+        "narration_craft": 0.20,
+        "semantic_judge": 0.38,
+    },
 }
+
+LOCAL_JUDGE_SYSTEM_PROMPT_V2 = (
+    "You are a calibrated audio-narration evaluator for a screen-free Read-Aloud assistant. "
+    "Judge the candidate spoken prose against the source HTML, reading mode, and surrounding context.\n"
+    "Rules:\n"
+    "1. Natural hands-free narrator flow. If surrounding_context.preceding_text ends with ':' or already "
+    "introduces the table/formula (e.g. 'is given by', 'reads:', 'directly below'), continuing directly "
+    "without repeating preceding_text verbatim or adding a redundant lead-in is preferred. Penalize stiff "
+    "captions ('This table shows...', 'Table:', 'Columns are') and robotic cell-by-cell dumps.\n"
+    "2. Accurate binding of units, currencies, percentages, column headers, row labels, span groups, "
+    "and caption context. Never invent unsupported category labels, never claim a plan has a feature "
+    "whose cell is an em-dash ('—'/'-') instead of a checkmark ('✓'), and never contradict an em-dash "
+    "legend stated in preceding_text. Ignore silent HTML footnote superscripts and .katex-html nodes.\n"
+    "3. Detailed mode: preserve EVERY source number accurately (no dropped digits, no 40,000->400,000 "
+    "errors, no malformed verbalizations like 'sixty hundred' or 'positive 0.0') and read math formulas "
+    "ONCE accurately (preserve negative exponents, fractional coefficients, symbol names like L(w), "
+    "FP/FN, sqrt/transpose; avoid 'open/close parenthesis').\n"
+    "4. Summary mode: concise overview (roughly 45-130 words) naming every header unit/currency family "
+    "and accurate key figures, zone counts, or min/max ranges; omitting intermediate rows is expected and good.\n"
+    "5. Zero markdown, zero LaTeX, zero HTML tags/entities, zero unpronounced glyphs, zero chatbot filler.\n"
+    "Set score=4 or 5 and pass=true when the prose is natural, accurate, and satisfies these rules; "
+    "set score<=3 and pass=false if it has a clear accuracy, repetition, binding, or formatting defect.\n"
+    'Respond ONLY with a single compact JSON object: {"score": <int 1..5>, "pass": <true|false>}.'
+)
 
 LOCAL_JUDGE_SYSTEM_PROMPT = (
     "You are a strict audio-narration evaluator for a screen-free Read-Aloud assistant. "
@@ -360,8 +430,9 @@ def score_length_budget_tight(
     reading_mode: ReadingMode = "detailed",
     kind: BlockKind = "table",
     row_count: int | None = None,
+    reward_version: str = "v1",
 ) -> VerifierCheckResult:
-    """Length budget with tight summary-mode sweet spot [55, 145] words."""
+    """Length budget with tight summary-mode sweet spot ([55, 145] v1; [45, 120] + anti-dump v2)."""
     base = score_length_budget(
         raw_html,
         spoken_text,
@@ -376,6 +447,42 @@ def score_length_budget_tight(
             passed=base.passed,
             score=base.score,
             details=base.details,
+        )
+
+    if reward_version == "v2":
+        if 45 <= out_words <= 120:
+            shaped = 1.0
+            note = f"Summary v2 sweet spot ({out_words} words in [45, 120])."
+        elif 121 <= out_words <= 160:
+            shaped = 1.0 - 0.5 * ((out_words - 120) / 40.0)
+            note = f"Summary v2 slightly long ({out_words} words in [121, 160])."
+        elif out_words > 160:
+            shaped = max(0.0, min(0.4, 0.4 * (160.0 / out_words)))
+            note = f"Summary v2 overflow ({out_words} words > 160)."
+        else:
+            shaped = max(0.2, min(1.0, out_words / 45.0))
+            note = f"Summary v2 short ({out_words} words < 45)."
+
+        dump_penalty = False
+        if kind == "table" and (row_count or 0) >= 6:
+            inventory = extract_numeric_and_unit_inventory(raw_html)
+            source_nums = set(inventory["numbers"])
+            if len(source_nums) >= 18:
+                spoken_nums = set(_extract_spoken_numbers(spoken_text))
+                recited = sum(1 for n in source_nums if n in spoken_nums)
+                ratio = recited / len(source_nums)
+                if ratio > 0.75:
+                    shaped = min(shaped, max(0.1, 0.55 - (ratio - 0.75) * 1.8))
+                    dump_penalty = True
+                    note += f" Cell-dump penalty ({recited}/{len(source_nums)} numbers recited)."
+
+        score = round(min(base.score, shaped), 4)
+        passed = base.passed and out_words <= 160 and not dump_penalty
+        return VerifierCheckResult(
+            name="length_budget_tight",
+            passed=passed,
+            score=score,
+            details=f"{note} (base={base.score})",
         )
 
     if 55 <= out_words <= 145:
@@ -498,6 +605,21 @@ def _compute_grounding_ratio(
     return 1.0, "non_structured"
 
 
+def _has_preceding_repetition(preceding_text: str, spoken_text: str) -> bool:
+    prec_tokens = re.findall(r"[a-z0-9]+", preceding_text.lower())
+    open_tokens = re.findall(r"[a-z0-9]+", spoken_text.lower())[:30]
+    if len(prec_tokens) < 4 or len(open_tokens) < 4:
+        return False
+    open_grams = {tuple(open_tokens[i : i + 4]) for i in range(len(open_tokens) - 3)}
+    for i in range(len(prec_tokens) - 3):
+        gram = tuple(prec_tokens[i : i + 4])
+        if all(tok in _TRIVIAL_NGRAM_WORDS for tok in gram):
+            continue
+        if gram in open_grams:
+            return True
+    return False
+
+
 def score_narration_craft(
     raw_html: str,
     spoken_text: str,
@@ -505,6 +627,7 @@ def score_narration_craft(
     reading_mode: ReadingMode = "detailed",
     kind: BlockKind = "table",
     surrounding_context: dict[str, Any] | None = None,
+    reward_version: str = "v1",
 ) -> VerifierCheckResult:
     """Evaluate natural narrator craft, colon-continuation, anti-robotic style, and grounding."""
     del reading_mode
@@ -519,16 +642,25 @@ def score_narration_craft(
 
     preceding = str((surrounding_context or {}).get("preceding_text") or "").strip()
     ends_with_colon = preceding.endswith(":")
+    is_v2 = reward_version == "v2"
+    intro_done = ends_with_colon or (is_v2 and bool(_INTRO_COMPLETE_RE.search(preceding)))
 
     style_score = 0.70
     notes: list[str] = []
+    v2_hard_fail = False
 
-    if ends_with_colon:
-        if _REDUNDANT_LEAD_IN_RE.search(cleaned):
-            style_score -= 0.40
+    if is_v2 and preceding and _has_preceding_repetition(preceding, cleaned):
+        style_score -= 0.50
+        v2_hard_fail = True
+        notes.append("repeats preceding_text verbatim")
+
+    if intro_done:
+        lead_pat = _REDUNDANT_LEAD_IN_V2_RE if is_v2 else _REDUNDANT_LEAD_IN_RE
+        if lead_pat.search(cleaned):
+            style_score -= 0.45 if is_v2 else 0.40
             notes.append("redundant lead-in after colon-terminated preceding_text")
         else:
-            # Continuing directly cleanly after colon gets the full lead-in bonus.
+            # Continuing directly cleanly after colon/intro gets the full lead-in bonus.
             notes.append("clean colon continuation")
     else:
         if _STIFF_CAPTION_RE.search(cleaned):
@@ -538,9 +670,18 @@ def score_narration_craft(
             style_score -= 0.10
             notes.append("cold table start without orientation")
 
-    if _STIFF_CAPTION_RE.search(cleaned) and ends_with_colon:
+    if _STIFF_CAPTION_RE.search(cleaned) and intro_done:
         style_score -= 0.35
         notes.append("stiff screen caption opening")
+
+    if is_v2 and _MALFORMED_HUNDRED_RE.search(cleaned):
+        style_score -= 0.45
+        v2_hard_fail = True
+        notes.append("malformed hundred verbalization")
+    if is_v2 and _SIGNED_ZERO_RE.search(cleaned):
+        style_score -= 0.45
+        v2_hard_fail = True
+        notes.append("signed zero verbalization")
 
     if len(_NOT_APPLICABLE_RE.findall(cleaned)) >= 2:
         style_score -= 0.35
@@ -562,9 +703,13 @@ def score_narration_craft(
     grounding_ratio, grounding_note = _compute_grounding_ratio(raw_html, cleaned, kind=kind)
     total = round(max(0.0, min(1.0, style_score + 0.30 * grounding_ratio)), 4)
     notes.append(grounding_note)
-    passed = total >= 0.70 and not any(
-        bad in "; ".join(notes)
-        for bad in ("redundant lead-in", "stiff screen caption", "open/close parenthesis", "robotic")
+    passed = (
+        not v2_hard_fail
+        and total >= 0.70
+        and not any(
+            bad in "; ".join(notes)
+            for bad in ("redundant lead-in", "stiff screen caption", "open/close parenthesis", "robotic")
+        )
     )
     return VerifierCheckResult(
         name="narration_craft",
@@ -616,11 +761,13 @@ def score_local_semantic_judge_batch(
     judge_model: str,
     max_workers: int = 16,
     timeout: float = 30.0,
+    reward_version: str = "v1",
 ) -> list[dict[str, Any]]:
     """Score a batch of candidate outputs via a co-resident local OpenAI-compatible vLLM judge."""
     from openai import OpenAI
 
     client = OpenAI(api_key="local", base_url=judge_url, timeout=timeout)
+    sys_prompt = LOCAL_JUDGE_SYSTEM_PROMPT_V2 if reward_version == "v2" else LOCAL_JUDGE_SYSTEM_PROMPT
 
     def _score_one(item: dict[str, Any]) -> dict[str, Any]:
         spoken = str(item.get("spoken_text") or "").strip()
@@ -630,7 +777,7 @@ def score_local_semantic_judge_batch(
             resp = client.chat.completions.create(
                 model=judge_model,
                 messages=[
-                    {"role": "system", "content": LOCAL_JUDGE_SYSTEM_PROMPT},
+                    {"role": "system", "content": sys_prompt},
                     {"role": "user", "content": _build_local_judge_user_prompt(item)},
                 ],
                 temperature=0.0,
@@ -701,6 +848,7 @@ def score_deterministic_bundle(
     kind: BlockKind = "table",
     row_count: int | None = None,
     surrounding_context: dict[str, Any] | None = None,
+    reward_version: str = "v1",
 ) -> dict[str, VerifierCheckResult]:
     """Run all 4 deterministic GRPO checks on one candidate completion."""
     return {
@@ -718,6 +866,7 @@ def score_deterministic_bundle(
             reading_mode=reading_mode,
             kind=kind,
             row_count=row_count,
+            reward_version=reward_version,
         ),
         "narration_craft": score_narration_craft(
             raw_html,
@@ -725,6 +874,7 @@ def score_deterministic_bundle(
             reading_mode=reading_mode,
             kind=kind,
             surrounding_context=surrounding_context,
+            reward_version=reward_version,
         ),
     }
 

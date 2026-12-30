@@ -1,6 +1,6 @@
 {
   "hard_cap_usd": 3.85,
-  "total_usd": 2.741352,
+  "total_usd": 3.556842,
   "entries": [
     {
       "recorded_at_iso": "2026-12-29T10:35:12.187941Z",
@@ -82,6 +82,24 @@
       "output_tokens": 509433,
       "estimated_cost_usd": 0.436081,
       "note": "arm=grpo-base-r4-stopped-s93"
+    },
+    {
+      "recorded_at_iso": "2026-12-30T00:03:10.168975Z",
+      "category": "deepseek_t19_eval",
+      "model": "openai:/deepseek-ai/DeepSeek-V4.1-Flash",
+      "input_tokens": 255879,
+      "output_tokens": 501062,
+      "estimated_cost_usd": 0.426972,
+      "note": "arm=grpo-s2-r1-explore-stopped-s89"
+    },
+    {
+      "recorded_at_iso": "2026-12-30T00:17:33.786804Z",
+      "category": "deepseek_t19_eval",
+      "model": "openai:/deepseek-ai/DeepSeek-V4.1-Flash",
+      "input_tokens": 251346,
+      "output_tokens": 450999,
+      "estimated_cost_usd": 0.388518,
+      "note": "arm=grpo-s2-r1-cont-ep1"
     }
   ]
 }

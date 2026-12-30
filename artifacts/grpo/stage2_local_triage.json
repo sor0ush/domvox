@@ -1,0 +1,147 @@
+{
+  "reward_version": "v2",
+  "ranked": [
+    {
+      "arm_id": "grpo-s2-r1-explore-stopped-s89",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9351,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.8595,
+      "local_judge_v2_pass_rate": 0.9514,
+      "local_judge_v2_mean_reward": 0.8736,
+      "det_plus_local_judge_v2_both_rate": 0.8865
+    },
+    {
+      "arm_id": "grpo-s2-r1-cont-ep1",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9514,
+      "det_all_passed_rate": 0.9297,
+      "narration_craft_v2_rate": 0.8216,
+      "local_judge_v2_pass_rate": 0.9351,
+      "local_judge_v2_mean_reward": 0.8628,
+      "det_plus_local_judge_v2_both_rate": 0.8865
+    },
+    {
+      "arm_id": "grpo-s2-r1-cont-step-mid",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9514,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.8108,
+      "local_judge_v2_pass_rate": 0.9405,
+      "local_judge_v2_mean_reward": 0.8635,
+      "det_plus_local_judge_v2_both_rate": 0.8811
+    },
+    {
+      "arm_id": "grpo-s2-r1-explore-step-mid",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9459,
+      "det_all_passed_rate": 0.9405,
+      "narration_craft_v2_rate": 0.8324,
+      "local_judge_v2_pass_rate": 0.9243,
+      "local_judge_v2_mean_reward": 0.8595,
+      "det_plus_local_judge_v2_both_rate": 0.8811
+    },
+    {
+      "arm_id": "grpo-sft-r1-stopped-s195",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9622,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.7081,
+      "local_judge_v2_pass_rate": 0.9405,
+      "local_judge_v2_mean_reward": 0.8622,
+      "det_plus_local_judge_v2_both_rate": 0.8757
+    },
+    {
+      "arm_id": "grpo-s2-sft-v2-stopped-s120",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9297,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.8486,
+      "local_judge_v2_pass_rate": 0.8811,
+      "local_judge_v2_mean_reward": 0.8277,
+      "det_plus_local_judge_v2_both_rate": 0.8216
+    },
+    {
+      "arm_id": "grpo-s2-sft-v2-ep1",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9351,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.8649,
+      "local_judge_v2_pass_rate": 0.8757,
+      "local_judge_v2_mean_reward": 0.8216,
+      "det_plus_local_judge_v2_both_rate": 0.8162
+    }
+  ],
+  "by_arm": {
+    "grpo-s2-r1-cont-step-mid": {
+      "arm_id": "grpo-s2-r1-cont-step-mid",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9514,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.8108,
+      "local_judge_v2_pass_rate": 0.9405,
+      "local_judge_v2_mean_reward": 0.8635,
+      "det_plus_local_judge_v2_both_rate": 0.8811
+    },
+    "grpo-s2-r1-cont-ep1": {
+      "arm_id": "grpo-s2-r1-cont-ep1",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9514,
+      "det_all_passed_rate": 0.9297,
+      "narration_craft_v2_rate": 0.8216,
+      "local_judge_v2_pass_rate": 0.9351,
+      "local_judge_v2_mean_reward": 0.8628,
+      "det_plus_local_judge_v2_both_rate": 0.8865
+    },
+    "grpo-s2-r1-explore-step-mid": {
+      "arm_id": "grpo-s2-r1-explore-step-mid",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9459,
+      "det_all_passed_rate": 0.9405,
+      "narration_craft_v2_rate": 0.8324,
+      "local_judge_v2_pass_rate": 0.9243,
+      "local_judge_v2_mean_reward": 0.8595,
+      "det_plus_local_judge_v2_both_rate": 0.8811
+    },
+    "grpo-s2-r1-explore-stopped-s89": {
+      "arm_id": "grpo-s2-r1-explore-stopped-s89",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9351,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.8595,
+      "local_judge_v2_pass_rate": 0.9514,
+      "local_judge_v2_mean_reward": 0.8736,
+      "det_plus_local_judge_v2_both_rate": 0.8865
+    },
+    "grpo-s2-sft-v2-ep1": {
+      "arm_id": "grpo-s2-sft-v2-ep1",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9351,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.8649,
+      "local_judge_v2_pass_rate": 0.8757,
+      "local_judge_v2_mean_reward": 0.8216,
+      "det_plus_local_judge_v2_both_rate": 0.8162
+    },
+    "grpo-s2-sft-v2-stopped-s120": {
+      "arm_id": "grpo-s2-sft-v2-stopped-s120",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9297,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.8486,
+      "local_judge_v2_pass_rate": 0.8811,
+      "local_judge_v2_mean_reward": 0.8277,
+      "det_plus_local_judge_v2_both_rate": 0.8216
+    },
+    "grpo-sft-r1-stopped-s195": {
+      "arm_id": "grpo-sft-r1-stopped-s195",
+      "item_count": 185,
+      "numeric_parity_strict_rate": 0.9622,
+      "det_all_passed_rate": 0.9189,
+      "narration_craft_v2_rate": 0.7081,
+      "local_judge_v2_pass_rate": 0.9405,
+      "local_judge_v2_mean_reward": 0.8622,
+      "det_plus_local_judge_v2_both_rate": 0.8757
+    }
+  }
+}

@@ -179,6 +179,29 @@ def publish_all(
         rid, repo_name, br = parse_arm_repo_and_branch(arm_id, artifact_id, seeds)
         run_to_arms.setdefault((rid, repo_name), []).append((arm_id, br))
 
+    extra_stage2_models = [
+        {
+            "run_id": "grpo-s2-r2-cont",
+            "repo_name": "domvox-qwen3.5-0.8b-grpo-s2-r2-cont",
+            "winning_branch": "stopped-s19",
+            "preserved_branches": ["stopped-s19"],
+            "note": "Stage-2 high-NP partial (r2 warm-start · local triage NP 96.8%, det 95.1%, Both 89.7%)",
+        },
+        {
+            "run_id": "grpo-s2-sft-v2",
+            "repo_name": "domvox-qwen3.5-0.8b-grpo-s2-sft-v2",
+            "winning_branch": "stopped-s120",
+            "preserved_branches": ["epoch-1", "stopped-s120"],
+            "note": "Stage-2 fresh SFT+v2 (local triage NP 93.0%, craft_v2 84.9%, local_J 88.1%)",
+        },
+    ]
+    round1_immutable = {
+        "domvox-qwen3.5-0.8b-grpo-sft-r1",
+        "domvox-qwen3.5-0.8b-grpo-sft-r2",
+        "domvox-qwen3.5-0.8b-grpo-sel-r3",
+        "domvox-qwen3.5-0.8b-grpo-base-r4",
+    }
+
     published_models: list[dict[str, Any]] = []
     for (run_id, repo_name), arm_pairs in sorted(run_to_arms.items()):
         entry = seeds.get(run_id, {})
@@ -193,6 +216,22 @@ def publish_all(
                 arms[p[0]]["numeric_parity_rate"],
             ),
         )
+        if repo_name in round1_immutable:
+            info = api.model_info(repo_id)
+            published_models.append(
+                {
+                    "repo_id": repo_id,
+                    "run_id": run_id,
+                    "best_arm": best_arm,
+                    "winning_branch": win_branch,
+                    "private": bool(info.private),
+                    "safetensors_indexed": info.safetensors is not None,
+                    "judge_pass_rate": arms[best_arm]["judge_pass_rate"],
+                    "both_passed_rate": arms[best_arm]["both_passed_rate"],
+                    "numeric_parity_rate": arms[best_arm]["numeric_parity_rate"],
+                }
+            )
+            continue
         preserved_branches = sorted({p[1] for p in arm_pairs})
         card = _render_final_model_card(
             namespace=namespace,
@@ -252,6 +291,61 @@ def publish_all(
             }
         )
 
+    # Also publish Stage-2 local-triaged repos publicly (dual-format card + winner on main).
+    for sm in extra_stage2_models:
+        run_id = sm["run_id"]
+        repo_name = sm["repo_name"]
+        win_branch = sm["winning_branch"]
+        entry = seeds.get(run_id, {})
+        assert_repo_not_protected(repo_name)
+        repo_id = f"{namespace}/{repo_name}"
+        if not api.repo_exists(repo_id, repo_type="model"):
+            continue
+        card = _render_final_model_card(
+            namespace=namespace,
+            repo_name=repo_name,
+            run_id=run_id,
+            seed_entry=entry,
+            winning_branch=win_branch,
+            preserved_branches=list(sm["preserved_branches"]),
+            report=report,
+            run_arms=[],
+        )
+        card += f"\n\n## Stage-2 Local Triage Note\n\n{sm['note']}.\n"
+        with tempfile.TemporaryDirectory(prefix="domvox_s2pub_") as tmp_dir:
+            readme_p = Path(tmp_dir) / "README.md"
+            readme_p.write_text(card, encoding="utf-8")
+            assert_file_is_pii_safe(readme_p)
+            ops_s2: list[CommitOperationAdd | CommitOperationCopy] = []
+            for repo_file in api.list_repo_files(repo_id=repo_id, repo_type="model", revision=win_branch):
+                if repo_file in _PRESERVED_MAIN_ONLY:
+                    continue
+                ops_s2.append(CommitOperationCopy(src_path_in_repo=repo_file, path_in_repo=repo_file, src_revision=win_branch))
+            ops_s2.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=str(readme_p)))
+            api.create_commit(
+                repo_id=repo_id,
+                repo_type="model",
+                revision="main",
+                operations=ops_s2,
+                commit_message=f"[GRPO] Publish Stage-2 model card (winner={win_branch})",
+            )
+            if make_public:
+                api.update_repo_settings(repo_id=repo_id, repo_type="model", private=False)
+        info = api.model_info(repo_id)
+        published_models.append(
+            {
+                "repo_id": repo_id,
+                "run_id": run_id,
+                "best_arm": f"{run_id}-{win_branch}",
+                "winning_branch": win_branch,
+                "private": bool(info.private),
+                "safetensors_indexed": info.safetensors is not None,
+                "judge_pass_rate": None,
+                "both_passed_rate": None,
+                "numeric_parity_rate": None,
+            }
+        )
+
     # Publish benchmark dataset repo.
     bench_repo_id = f"{namespace}/{DEFAULT_GRPO_BENCHMARK_DATASET_NAME}"
     api.create_repo(repo_id=bench_repo_id, repo_type="dataset", private=not make_public, exist_ok=True)
@@ -274,6 +368,12 @@ def publish_all(
         assert_file_is_pii_safe(report_json)
         assert_file_is_pii_safe(seeds_path)
         assert_file_is_pii_safe(pool_path)
+        for extra_name in ("stage2_local_triage.json", "stage2_partial_triage.json", "grpo_stage2_pool.jsonl"):
+            extra_p = REPO_ROOT / "artifacts" / "grpo" / extra_name
+            if extra_p.is_file():
+                assert_file_is_pii_safe(extra_p)
+                dest_in_repo = f"data/{extra_name}" if extra_name.endswith(".jsonl") else extra_name
+                ops.append(CommitOperationAdd(path_in_repo=dest_in_repo, path_or_fileobj=str(extra_p)))
         for p in sorted(eval_dir.glob("*_preds.jsonl")) + sorted(eval_dir.glob("scored_*.jsonl")):
             assert_file_is_pii_safe(p)
             sub = "eval_predictions" if p.name.endswith("_preds.jsonl") else "eval_scored"
@@ -302,12 +402,16 @@ def publish_all(
     sft_repo_id = f"{namespace}/{DEFAULT_SFT_REPO_NAME}"
     traces_repo_id = f"{namespace}/{DEFAULT_DATASET_REPO_NAME}"
     desired_items: list[tuple[str, str, str]] = [
-        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-sft-r1", "model", "#1 Recommended · stopped-s195 (cap, still rising) · J 76.2%, NP 96.2%, Both 74.1%"),
-        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-sft-r2", "model", "#2 Runner-Up · epoch-1 promoted · J 73.5%, NP 95.7%, Both 71.9%"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-sft-r1", "model", "#1 Overall Default · stopped-s195 · J 76.2%, NP 96.2%, Both 74.1%"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-s2-r1-cont", "model", "#2 Stage-2 Math Specialist · epoch-1 · J 74.6%, NP 95.1%, Both 73.5% (math 69.1/100%)"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-s2-r1-explore", "model", "#3 Stage-2 Summary Specialist · stopped-s89 · J 75.1%, NP 95.1%, Both 73.0% (sum 62.0%)"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-sft-r2", "model", "#4 Round-1 Runner-Up · epoch-1 · J 73.5%, NP 95.7%, Both 71.9%"),
         (sft_repo_id, "model", "SFT baseline (untouched · J 68.7%, NP 89.7%, Both 66.0%)"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-s2-r2-cont", "model", "Stage-2 high-NP partial (r2 warm-start · local triage NP 96.8%, det 95.1%, Both 89.7%)"),
+        (f"{namespace}/domvox-qwen3.5-0.8b-grpo-s2-sft-v2", "model", "Stage-2 fresh SFT+v2 (local triage NP 93.0%, craft_v2 84.9%, local_J 88.1%)"),
         (f"{namespace}/domvox-qwen3.5-0.8b-grpo-sel-r3", "model", "Ablation: selective-linear 150 (lr=1.5e-6) · J 63.8%, NP 87.0%, Both 61.1%"),
         (f"{namespace}/domvox-qwen3.5-0.8b-grpo-base-r4", "model", "Ablation: cold-start RLVR from base · J 17.8%, NP 82.2% (+35.1 vs base)"),
-        (bench_repo_id, "dataset", "Full GRPO report, J/NP legend, ablations & BF16 Stage-2 continuation guide"),
+        (bench_repo_id, "dataset", "Full R1+S2 report, J/NP legend, triage JSONs, pools & continuation guide"),
         (traces_repo_id, "dataset", "Multi-teacher verified SFT/eval traces (1,220/152/185, untouched)"),
     ]
     desired_ids = {item_id for item_id, _, _ in desired_items}
